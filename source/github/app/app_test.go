@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -19,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -229,6 +231,49 @@ func TestSlugWaitsUnderTheCallersCeiling(t *testing.T) {
 
 	if slug, err := newApp(t, newKey(t), s.URL).Slug(t.Context()); err != nil || slug != "my-app" {
 		t.Errorf("Slug() = %q, %v", slug, err)
+	}
+}
+
+// A sleepClock is a manual clock on which every sleep ends at once, moving the clock by its length.
+type sleepClock struct{ *clocktest.Manual }
+
+func (c sleepClock) Sleep(ctx context.Context, d time.Duration) error {
+	c.Advance(d)
+
+	return ctx.Err()
+}
+
+func TestAJWTIsSignedAfterTheWaitForARateLimit(t *testing.T) {
+	const wait = 30 * time.Minute
+
+	var limited sync.Once
+
+	s := newAPI(t, map[string]http.HandlerFunc{"GET /app": func(w http.ResponseWriter, r *http.Request) {
+		handler := answer(200, `{"slug":"my-app"}`)
+
+		limited.Do(func() {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+
+			handler = answer(429, "")
+		})
+		handler(w, r)
+	}})
+
+	key := newKey(t)
+	clock := sleepClock{clocktest.New(start())}
+
+	a := newApp(t, key, s.URL, github.WithClock(clock), github.WithRateLimitCeiling(time.Hour))
+	if _, err := a.Slug(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if lines := s.lines(); len(lines) != 2 || !clock.Now().Equal(start().Add(wait)) {
+		t.Fatalf("requests = %v, the clock reads %v", lines, clock.Now())
+	}
+
+	exp, _ := claimsOf(t, &key.PublicKey, s.requests[1].jwt)["exp"].(float64)
+	if expiry := time.Unix(int64(exp), 0); !expiry.After(clock.Now()) {
+		t.Errorf("the JWT sent at %v expired at %v", clock.Now(), expiry.UTC())
 	}
 }
 

@@ -26,8 +26,9 @@ golangci-lint run
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.
   A second rule denies `github/app` to every file outside `source/github/app`, and `deps_test.go`
   fails when `github` depends on it.
-- The auth Filter is outside the retry Filter: all attempts of a call carry one token, and an error of
-  the token exchange is not retried by the call.
+- The Installation's OAuth2 Filter is outside the retry Filter: all attempts of a call carry one token,
+  and an error of the token exchange is not retried by the call. The `rest.Bearer` Filter is inside it:
+  each attempt asks for the secret, so an App's JWT is signed after a rate-limit wait, not before.
 - The client that exchanges for an installation token never waits on a rate limit and never carries the
   Installation's Filter, which would wait on itself.
 - The exchange runs on the context of the request that started it, with that caller's
