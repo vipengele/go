@@ -10,7 +10,8 @@ var (
 	ErrForbidden = rest.ErrForbidden
 )
 
-// A StatusError is an answer of GitHub with a status of 300 or above.
+// A StatusError is an answer of GitHub with a status of 300 or above, or the 200 to a GraphQL query
+// whose errors report a rate limit, which only a *RateLimitError wraps.
 type StatusError = rest.StatusError
 
 // An ErrorDetail is one entry of the errors array of an answer.
@@ -24,9 +25,18 @@ type RateLimitError = rest.RateLimitError
 // revoked. It wraps a *StatusError.
 type TokenRejectedError = rest.TokenRejectedError
 
-// A PageLimitError is a list with more to read after the MaxPages pages of its ListOptions.
+// A PageLimitError is a list with more to read after the MaxPages pages of its ListOptions, or a
+// GraphQL query with more to read after the MaxPages pages of its QueryPages call, whose PageSize is 0.
 type PageLimitError = rest.PageLimitError
 
 // An IncompleteListError is a list whose items are not as many as its total_count says, as happens
 // when the list changes while it is read.
 type IncompleteListError = rest.IncompleteListError
+
+// A GraphQLError is an answer to a GraphQL query that reports errors or holds no data. A rate limit
+// among the errors is a *RateLimitError instead.
+type GraphQLError = rest.GraphQLError
+
+// A GraphQLErrorEntry is one entry of the errors array of a GraphQL answer: its type, its message and
+// the path to the field it is about, whose elements are strings and ints.
+type GraphQLErrorEntry = rest.GraphQLErrorEntry

@@ -58,6 +58,9 @@ type Request struct {
 	Body any
 	// HandlesNotModified makes a 304 a Response. Without it a 304 is a *StatusError.
 	HandlesNotModified bool
+
+	// graphQL has the errors of a 200 looked at for a rate limit.
+	graphQL bool
 }
 
 // A Response is an answer with a status below 300, or a 304 the Request handles, read whole.
@@ -190,6 +193,7 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		path:               requestPath(c.apiURL, r.Path),
 		reads:              reads,
 		handlesNotModified: r.HandlesNotModified,
+		graphQL:            r.graphQL,
 	}
 
 	req := c.http.Request(r.Method, r.Path)
