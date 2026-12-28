@@ -27,7 +27,7 @@ const (
 	// the token the call started with, so it is longer than the waits of a call under the default
 	// rate-limit ceiling. A call that waits past it can meet a 401, which exchanges once more.
 	renewalMargin = 5 * time.Minute
-	// exchangeTimeout bounds one exchange, both its requests and what is sent again of them.
+	// exchangeTimeout bounds one exchange, all its requests and what is sent again of them.
 	exchangeTimeout = 2 * time.Minute
 )
 
@@ -203,11 +203,36 @@ func (c withoutAttributes) Value(key any) any {
 
 // exchange returns a new installation token. Its errors quote no token.
 func (i *Installation) exchange(ctx context.Context) (httpclient.Token, error) {
-	id, err := i.installationID(ctx)
+	if id := i.id.Load(); id != 0 {
+		token, err := i.tokenOf(ctx, id)
+		if !errors.Is(err, github.ErrNotFound) {
+			return token, err
+		}
+		// The App is uninstalled, or installed again under another id: the lookup tells which.
+	}
+
+	id, err := i.lookUpID(ctx)
 	if err != nil {
 		return httpclient.Token{}, err
 	}
 
+	token, err := i.tokenOf(ctx, id)
+
+	return token, notInstalled(err)
+}
+
+// notInstalled returns err, matching ErrNotInstalled too when it is a 404.
+func notInstalled(err error) error {
+	if errors.Is(err, github.ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrNotInstalled, err)
+	}
+
+	return err
+}
+
+// tokenOf returns a new token of the installation id. A 404 drops the id, unless an overlapping exchange
+// has replaced it.
+func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token, error) {
 	req := rest.Request{Method: http.MethodPost, Path: fmt.Sprintf("/app/installations/%d/access_tokens", id)}
 	if i.narrow.Repositories != nil || i.narrow.Permissions != nil {
 		req.Body = i.narrow
@@ -217,8 +242,6 @@ func (i *Installation) exchange(ctx context.Context) (httpclient.Token, error) {
 	resp, err := i.app.exchanges.Read(ctx, req)
 	if err != nil {
 		if errors.Is(err, github.ErrNotFound) {
-			// An App that is uninstalled and installed again has another id, which the next exchange
-			// looks up.
 			i.id.CompareAndSwap(id, 0)
 		}
 
@@ -238,19 +261,11 @@ func (i *Installation) exchange(ctx context.Context) (httpclient.Token, error) {
 	return httpclient.Token{AccessToken: answer.Token, Expiry: answer.ExpiresAt}, nil
 }
 
-// installationID returns the id of the installation, looked up until an answer names it.
-func (i *Installation) installationID(ctx context.Context) (int64, error) {
-	if id := i.id.Load(); id != 0 {
-		return id, nil
-	}
-
+// lookUpID asks for the id of the installation and keeps it for the next exchanges.
+func (i *Installation) lookUpID(ctx context.Context) (int64, error) {
 	resp, err := i.app.exchanges.Read(ctx, rest.Request{Method: http.MethodGet, Path: i.lookup})
-	if errors.Is(err, github.ErrNotFound) {
-		return 0, fmt.Errorf("%w: %w", ErrNotInstalled, err)
-	}
-
 	if err != nil {
-		return 0, err
+		return 0, notInstalled(err)
 	}
 
 	var answer struct {

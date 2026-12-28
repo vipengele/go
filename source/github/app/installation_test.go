@@ -151,24 +151,64 @@ func TestARepositoryWithoutTheAppIsErrNotInstalled(t *testing.T) {
 	}
 }
 
-func TestAnIDThatIsGoneIsLookedUpAgain(t *testing.T) {
-	var lookups atomic.Int32
+func TestAKeptIDThatIsGoneIsLookedUpAgainInTheSameExchange(t *testing.T) {
+	const newTokenLine = "POST /app/installations/8/access_tokens"
 
-	s := newAPI(t, map[string]http.HandlerFunc{
-		lookupLine: func(w http.ResponseWriter, r *http.Request) {
-			answer(200, fmt.Sprintf(`{"id":%d}`, 5+lookups.Add(1)))(w, r)
-		},
-		"POST /app/installations/6/access_tokens": answer(404, ""),
-		tokenLine: answer(201, tokenBody),
-	})
-	i := newInstallation(t, newApp(t, newKey(t), s.URL))
+	for name, tc := range map[string]struct {
+		lookup http.HandlerFunc
+		want   error
+		lines  []string
+	}{
+		"a reinstall":  {answer(200, `{"id":8}`), nil, []string{tokenLine, lookupLine, newTokenLine}},
+		"an uninstall": {answer(404, ""), ErrNotInstalled, []string{tokenLine, lookupLine}},
+	} {
+		var gone atomic.Bool
 
-	if _, err := i.exchange(t.Context()); !errors.Is(err, github.ErrNotFound) || errors.Is(err, ErrNotInstalled) {
-		t.Errorf("err = %v, want a plain 404", err)
+		change := func(before, after http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if gone.Load() {
+					after(w, r)
+
+					return
+				}
+
+				before(w, r)
+			}
+		}
+		s := newAPI(t, map[string]http.HandlerFunc{
+			lookupLine:   change(answer(200, `{"id":7}`), tc.lookup),
+			tokenLine:    change(answer(201, tokenBody), answer(404, "")),
+			newTokenLine: answer(201, tokenBody),
+		})
+		i := newInstallation(t, newApp(t, newKey(t), s.URL))
+
+		if _, err := i.exchange(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		gone.Store(true)
+
+		before := len(s.lines())
+		if _, err := i.exchange(t.Context()); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
+
+		if got := s.lines()[before:]; !slices.Equal(got, tc.lines) {
+			t.Errorf("%s: requests = %q, want %q", name, got, tc.lines)
+		}
+	}
+}
+
+func TestAnIDThatIsGoneRightAfterItsLookupIsErrNotInstalled(t *testing.T) {
+	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: answer(200, `{"id":7}`), tokenLine: answer(404, "")})
+	_, err := newInstallation(t, newApp(t, newKey(t), s.URL)).exchange(t.Context())
+
+	if !errors.Is(err, ErrNotInstalled) || !isA[*github.StatusError](err) {
+		t.Errorf("err = %v", err)
 	}
 
-	if _, err := i.exchange(t.Context()); err != nil {
-		t.Errorf("the exchange with the new id: %v", err)
+	if got, want := s.lines(), []string{lookupLine, tokenLine}; !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }
 
