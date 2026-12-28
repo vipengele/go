@@ -1,9 +1,11 @@
 package github_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"go.vipengele.org/github"
@@ -53,4 +55,36 @@ func ExampleStatusError() {
 	// Output:
 	// not found
 	// status 502
+}
+
+// memoryCache is a github.Cache that lasts as long as the process. It serves one credential.
+type memoryCache struct {
+	entries sync.Map
+}
+
+func (c *memoryCache) Get(_ context.Context, url string) (github.CachedResponse, bool) {
+	entry, ok := c.entries.Load(url)
+	if !ok {
+		return github.CachedResponse{}, false
+	}
+
+	return entry.(github.CachedResponse), true
+}
+
+func (c *memoryCache) Put(_ context.Context, url string, r github.CachedResponse) error {
+	c.entries.Store(url, r)
+
+	return nil
+}
+
+func ExampleWithCache() {
+	client, err := github.NewReadClient("my-tool/1.0", "", github.WithCache(&memoryCache{}))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(client != nil)
+	// Output: true
 }

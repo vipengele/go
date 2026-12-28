@@ -41,6 +41,7 @@ type Client struct {
 	clock            clock.Clock
 	rateLimitCeiling time.Duration
 	maxResponseBytes int64
+	cache            Cache
 }
 
 // A Request is one request to the API. It does not say whether it reads or writes: Read and Write do.
@@ -108,6 +109,7 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		apiURL:           o.apiURL,
 		authenticated:    credentials != nil,
 		clock:            o.clock,
+		cache:            o.cache,
 		rateLimitCeiling: o.rateLimitCeiling,
 		// One byte past the cap is read, to tell a body that passes it.
 		maxResponseBytes: min(o.maxResponseBytes, math.MaxInt64-1),
@@ -140,6 +142,10 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 
 	if credentials != nil {
 		httpOpts = append(httpOpts, httpclient.WithFilter(credentials))
+	}
+
+	if o.cache != nil {
+		httpOpts = append(httpOpts, httpclient.WithFilter(cacheFilter(o.cache)))
 	}
 
 	c.http, err = httpclient.New(httpOpts...)
@@ -194,6 +200,8 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		reads:              reads,
 		handlesNotModified: r.HandlesNotModified,
 		graphQL:            r.graphQL,
+		// A request that handles a 304 manages its conditions itself.
+		cacheable: reads && r.Method == http.MethodGet && !r.HandlesNotModified,
 	}
 
 	req := c.http.Request(r.Method, r.Path)
@@ -231,7 +239,7 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		return nil, call.err
 	}
 
-	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: call.body}, nil
+	return c.cachedAnswer(ctx, call, &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: call.body}), nil
 }
 
 // requestPath returns the path of a request below apiURL, without its query. raw is a Request.Path.

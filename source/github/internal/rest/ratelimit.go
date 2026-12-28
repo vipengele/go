@@ -29,6 +29,13 @@ type call struct {
 	handlesNotModified bool
 	// graphQL makes a 200 whose errors report a rate limit a rate limit.
 	graphQL bool
+	// cacheable lets the answer be revalidated through the Cache.
+	cacheable bool
+	// url is the Cache key of a cacheable call, and empty for any other.
+	url string
+	// cached is the entry the request is conditional on, nil when it is on none. It makes a 304 a
+	// response.
+	cached *CachedResponse
 
 	// rateLimits is how many rate limits the call has met, whether or not they named a time.
 	rateLimits int
@@ -62,7 +69,7 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 
 	code, header, now := o.Response.StatusCode, o.Response.Header, c.clock.Now()
 
-	if code < http.StatusMultipleChoices || code == http.StatusNotModified && call.handlesNotModified {
+	if code < http.StatusMultipleChoices || code == http.StatusNotModified && (call.handlesNotModified || call.cached != nil) {
 		body, err := o.Body(c.maxResponseBytes + 1)
 		if err != nil {
 			call.err = call.failed(err)
