@@ -239,16 +239,230 @@
       "path": ".agentic-toolkit/memory/candidates/20261228-set-go-version-tests-fail-as-root.md",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/cache.go:74",
+        "source/github/internal/rest/page.go:53",
+        "source/github/internal/rest/page.go:74",
+        "source/github/graphql.go:23-25",
+        "source/github/graphql.go:34-36"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 75,
+        "failure_scenario": "Fails when:** rest.List is called with WithCache, PageSize 2 and MaxPages 2 on a list of 4 items. First call: page 1 has Link next, page 2 is [3,4] with Link rel=\"prev\", so it returns 4 items. Second call: both pages answer 304 without a Link. Page 1's next relation is restored. Page 2's cached Link has no next, so it is not restored, and len(links)==0 with len(items)==PageSize does not end the list. The loop finishes and returns PageLimitError{MaxPages:2} for an unchanged, complete list. With the defaults this happens at exactly 4000 items. Callers found: only tests (source/github/internal/rest/cache_test.go, page_test.go).\n\nTell paginate that the end of the list is unknown for a revalidated full page. At the page limit, either probe one more page and fail only if it holds items, or re-read the last page without If-None-Match to get a fresh Link header.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 4ede4b800f21 -->",
+        "fingerprint": "4ede4b800f21",
+        "issue": "When a 304 has no Link header and the cached Link names no next page, the end-of-list information is dropped and only the page size decides. For a complete list of exactly MaxPages full pages, paginate then runs out of pages and returns a *PageLimitError, although nothing more is left to read. The same unchanged list succeeds on the first, uncached call and fails on every revalidated one. That contradicts the documented meaning of PageLimitError, \"a list with more to read\". The change's own memory note records this as a known limit, but no code handles it. No exported method calls rest.List yet, so I found no production trigger.\n\n**",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/cache.go",
+        "reviewed_head": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
+        "roots": [
+          5071246327
+        ],
+        "severity": "AMBER",
+        "start_line": 73
+      },
+      "fingerprint": "4ede4b800f21",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 73,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every .go file under source/github for List, ListWrapped, paginate and rest.: the only callers of List and ListWrapped are cache_test.go and page_test.go. The exported package aliases ListOptions but has no method that takes it. Go's internal rule keeps every other module from calling rest.List, and no other project in the tree imports go.vipengele.org/github. No shipped code can meet the failure until a list endpoint is exported.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/internal/rest/cache.go",
+      "reachable_by": null,
+      "reason": "The mechanism is as described: a full last page at MaxPages whose 304 has no Link ends in *PageLimitError. But only internal code reaches the pager, and nothing that ships calls it: Query and QueryPages page by cursor.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/page.go:172-176",
+        "source/github/internal/rest/page.go:53",
+        "source/github/internal/rest/page.go:74",
+        "source/github/graphql.go:23-25",
+        "source/github/graphql.go:34-36"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 174,
+        "failure_scenario": "Fails when:** rest.List is called with a cache on an endpoint that filters items after paging, so a page can hold fewer than per_page items and still be followed by another (the code already allows for this in the test \"a short page with a next link\"). On the first read the last page is short with Link rel=\"prev\", and it is cached. Items are then added that fall on the next page while this page's visible content, and so its ETag, stays the same. The second read gets a 304 without a Link. cachedAnswer does not restore the cached Link because it has no next. Then len(links)==0 && len(items)<PageSize is true, and List returns without the new items and without an error. Callers found: only tests.\n\nDo not use the short-page rule for an answer that came from a 304 without a Link when the cached entry did have a Link header. Read the next page instead, and stop on an empty page.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 f8029fd98b1c -->",
+        "fingerprint": "f8029fd98b1c",
+        "issue": "A revalidated page that is shorter than PageSize ends the list, even though the 304 carried no Link and so says nothing about what follows. This returns a truncated list with a nil error, which breaks the documented promise that a list \"is read to its end or fails\". The change's memory note lists it as a known limit. The mechanism depends on GitHub returning a short page that stays the same while later pages appear, which I could not confirm. No exported method calls rest.List yet.\n\n**",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/page.go",
+        "reviewed_head": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
+        "roots": [
+          5071246342
+        ],
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "fingerprint": "f8029fd98b1c",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 172,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every .go file under source/github for List, ListWrapped, paginate and rest.: the only callers of List and ListWrapped are cache_test.go and page_test.go. The exported package aliases ListOptions but has no method that takes it. Go's internal rule keeps every other module from calling rest.List, and no other project in the tree imports go.vipengele.org/github. No shipped code can meet the failure until a list endpoint is exported.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/internal/rest/page.go",
+      "reachable_by": null,
+      "reason": "The short-page rule does end a list on a revalidated short page whose 304 has no Link. But only internal code reaches the pager, and nothing that ships calls it: Query and QueryPages page by cursor.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/graphql.go:179-194"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 190,
+        "failure_scenario": "Fails when:** A tool calls the exported ReadClient.Query (source/github/graphql.go:23) with an enum or input variable filled from user text, for example {\"state\": \"rate limit\"}. GitHub answers 200 with {\"errors\":[{\"message\":\"Variable $state of type IssueState! was provided invalid value (Expected \\\"rate limit\\\" to be one of: OPEN, CLOSED)\"}]} and no type. reportsRateLimit returns true, and decide calls limited. With no Retry-After and quota remaining, the wait is unnamedWait, 1 minute, which fits the default ceiling. The call sleeps 60 s, resends, gets the same answer and returns *RateLimitError. A caller that reschedules at RetryAt loops forever on a query that can never succeed. The step not confirmed is the exact wording GitHub uses for the untyped entry.\n\nFor an untyped entry, match only GitHub's own rate-limit phrases, such as \"secondary rate limit\" and \"API rate limit exceeded\", preferably anchored to the start of the message. Alternatively, treat an entry that carries locations or extensions as a query error. Add a test with an untyped validation error that quotes \"rate limit\".\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 ca89b7bf4cdb -->",
+        "fingerprint": "ca89b7bf4cdb",
+        "issue": "An untyped GraphQL error counts as a rate limit whenever its message contains the words \"rate limit\" anywhere. GitHub's untyped entries are the validation, parse and variable-coercion errors, and those quote the caller's text and values. A permanently invalid query that mentions the phrase therefore stalls for a minute, is sent again, and comes back as a *RateLimitError that tells the caller to retry later. The real *GraphQLError and its entries are lost. The function's own comment says messages quote the caller's values, but the guard covers only typed entries. ADR-0101 names the narrower phrase \"secondary rate limit\" for messages.\n\n**",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/graphql.go",
+        "reviewed_head": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
+        "roots": [
+          5071246333
+        ],
+        "severity": "AMBER",
+        "start_line": 190
+      },
+      "fingerprint": "ca89b7bf4cdb",
+      "fix_files": [
+        "source/github/internal/rest/graphql.go",
+        "source/github/internal/rest/graphql_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 190,
+      "loses": "A tool calling Query or QueryPages loses the real *GraphQLError: its call stalls for a minute, and a permanently invalid query is reported as one to retry at RetryAt.",
+      "needs": [
+        {
+          "condition": "A value or literal that GitHub refuses with an untyped error quoting it contains the words \"rate limit\"",
+          "line": "source/github/internal/rest/graphql.go:190"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/github/internal/rest/graphql.go",
+      "reachable_by": "source/github/graphql.go:23",
+      "reason": "An untyped entry counted as a rate limit when its message held the words anywhere, a quoted value included. It counts only when the message begins as GitHub's own do.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestQueryFailsWhole/an untyped entry quoting a rate limit",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-input-classification",
+      "commit": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/graphql.go:179-194"
+      ],
+      "finding": {
+        "category": "security:untrusted-input-classification",
+        "end_line": 191,
+        "failure_scenario": "Fails when:** The entry point is the exported Query/QueryPages (source/github/graphql.go:24 and :34) with its Variables; I found no caller in the tree outside tests. A tool passes a word taken from an issue comment as an enum variable, and the author writes `rate limit`. GitHub answers 200 with `{\"errors\":[{\"message\":\"Variable $state of type IssueState! was provided invalid value (Expected \\\"rate limit\\\" to be one of: OPEN, CLOSED)\"}]}`, which has no type. reportsRateLimit returns true, so decide (ratelimit.go:87) calls limited. With no Retry-After and quota remaining, rateLimit chooses unnamedWait, one minute, which fits the default ceiling. The call sleeps 60 seconds, resends, gets the same answer, and returns a *RateLimitError. A caller that honours RetryAt repeats this for as long as the text stays.\n\nFor an untyped entry, match the wording GitHub uses for its limits, for example a message that begins with \"API rate limit\" or \"You have exceeded a secondary rate limit\", instead of the two words anywhere. Alternatively, require a corroborating header (Retry-After or X-RateLimit-Remaining: 0) when the entry has no type.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 b76ed9416399 -->",
+        "fingerprint": "b76ed9416399",
+        "issue": "An errors entry without a type counts as a rate limit when its message contains the words \"rate limit\" anywhere. Validation and variable-coercion errors carry no type, and their message can quote the value the caller sent. Text from an untrusted party that a tool passes as a variable can therefore turn a permanent query error into a rate limit. The call then sleeps for a minute, sends the query again, and returns a *RateLimitError with a RetryAt instead of a *GraphQLError. The harm is a stall and a permanent failure reported as transient; no data or credential is exposed. The writer needs only the ability to supply the looked-up text, such as a pull request or issue author. The unconfirmed step is whether GitHub's untyped coercion message quotes the value. This overlaps with the correctness axis.\n\n**",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/graphql.go",
+        "reviewed_head": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
+        "roots": [
+          5071246337
+        ],
+        "severity": "AMBER",
+        "start_line": 191
+      },
+      "fingerprint": "b76ed9416399",
+      "fix_files": [
+        "source/github/internal/rest/graphql.go",
+        "source/github/internal/rest/graphql_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 191,
+      "loses": "A tool that passes looked-up text as a query variable loses a minute per call and the real *GraphQLError, and is told to retry a query that cannot succeed.",
+      "needs": [
+        {
+          "condition": "A value or literal that GitHub refuses with an untyped error quoting it contains the words \"rate limit\"",
+          "line": "source/github/internal/rest/graphql.go:190"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/github/internal/rest/graphql.go",
+      "reachable_by": "source/github/graphql.go:23",
+      "reason": "Same line and cause as ca89b7bf4cdb, with the quoted text coming from a third party, and closed by the same change.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestQueryFailsWhole/an untyped entry quoting a rate limit",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
-    "pass": 2,
-    "review_base": "9aff5235190288988a605223db8dcad55a8deb0c",
-    "started": "2026-12-28T07:07:49Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -281,6 +495,24 @@
       "pass": 1,
       "recorded": "2026-12-28T06:01:05Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1"
+      ],
+      "fingerprints": [
+        "4ede4b800f21",
+        "b76ed9416399",
+        "ca89b7bf4cdb",
+        "f8029fd98b1c"
+      ],
+      "head_after": "3d417f5262ad0b7594d2c7627a3e61cdd4dec7a1",
+      "head_before": "2e44b94e4811b681ec5af3fa3260b2044e4fa3f8",
+      "pass": 2,
+      "recorded": "2026-12-28T07:10:46Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
