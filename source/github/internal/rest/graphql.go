@@ -177,11 +177,16 @@ func decodeGraphQL(body []byte) (data json.RawMessage, entries []GraphQLErrorEnt
 }
 
 // reportsRateLimit reports whether body, that of a GraphQL answer of status 200, names a rate limit
-// in its errors.
+// in its errors. The type of an entry decides when it has one: a message quotes the caller's values, a
+// looked-up name among them, so its words speak only for an entry without a type.
 func reportsRateLimit(body []byte) bool {
 	_, entries, _ := decodeGraphQL(body)
 
 	return slices.ContainsFunc(entries, func(e GraphQLErrorEntry) bool {
-		return e.Type == "RATE_LIMITED" || strings.Contains(strings.ToLower(e.Message), "rate limit")
+		if e.Type != "" {
+			return e.Type == "RATE_LIMITED" || e.Type == "RATE_LIMIT"
+		}
+
+		return strings.Contains(strings.ToLower(e.Message), "rate limit")
 	})
 }

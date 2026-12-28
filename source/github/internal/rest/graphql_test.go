@@ -96,6 +96,11 @@ func TestQueryFailsWhole(t *testing.T) {
 			[]GraphQLErrorEntry{{Type: "NOT_FOUND", Message: "no b", Path: []any{"a", 3, "b"}}, {Message: "bad"}},
 			"github: query Q: NOT_FOUND no b; bad",
 		},
+		"a type beside a quoted rate limit": {
+			`{"data":null,"errors":[{"type":"NOT_FOUND","message":"no repository 'rate limit'"}]}`,
+			[]GraphQLErrorEntry{{Type: "NOT_FOUND", Message: "no repository 'rate limit'"}},
+			"github: query Q: NOT_FOUND no repository 'rate limit'",
+		},
 		"an entry of another form": {
 			`{"data":{"n":2},"errors":["text",{"type":7,"path":"a","message":"bad"}]}`,
 			[]GraphQLErrorEntry{{}, {Message: "bad"}},
@@ -146,7 +151,11 @@ func TestQueryWaitsOutARateLimit(t *testing.T) {
 		// message is that of the *RateLimitError expected, empty for a success.
 		message string
 	}{
-		"by type":              {[]http.HandlerFunc{answer(200, byType, "Retry-After", "7"), ok}, []time.Duration{7 * second}, ""},
+		"by type": {[]http.HandlerFunc{answer(200, byType, "Retry-After", "7"), ok}, []time.Duration{7 * second}, ""},
+		"by the other type": {
+			[]http.HandlerFunc{answer(200, `{"errors":[{"type":"RATE_LIMIT"}]}`, "Retry-After", "7"), ok},
+			[]time.Duration{7 * second}, "",
+		},
 		"by message":           {[]http.HandlerFunc{answer(200, byMessage), ok}, []time.Duration{time.Minute}, ""},
 		"until the reset":      {[]http.HandlerFunc{reset, ok}, []time.Duration{30 * second}, ""},
 		"past the ceiling":     {[]http.HandlerFunc{answer(200, byType, "Retry-After", "61")}, nil, "slow down"},
