@@ -4,6 +4,7 @@
 rules (two client types, the wait a rate limit decides, what a write is sent again after) and
 ADR-0085 the token and ETag rules. Read `doc.go` first. It requires `commons`, `resilience` and
 `httpclient`, each required at a tag and developed through the root `go.work` (ADR-0053).
+The package `app` holds GitHub App authentication and imports `github` and `internal/rest`.
 
 ## Commands (run from `source/github`)
 
@@ -23,5 +24,12 @@ golangci-lint run
 - `depguard` in `.golangci.yml` allows the standard library and the packages it names, each ending in
   `$`: an entry without it matches by prefix, so `go.vipengele.org/github` would admit
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.
-  A second rule denies `github/app` to every file outside `source/github/app`.
+  A second rule denies `github/app` to every file outside `source/github/app`, and `deps_test.go`
+  fails when `github` depends on it.
+- The auth Filter is outside the retry Filter: all attempts of a call carry one token, and an error of
+  the token exchange is not retried by the call.
+- The client that exchanges for an installation token never waits on a rate limit and never carries the
+  Installation's Filter, which would wait on itself.
+- The exchange runs on the context of the request that started it, with that caller's
+  `httpclient.Attributes` hidden.
 - `.toleo.yaml` excludes the project from releases, so no tag is cut for it.
