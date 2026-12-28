@@ -460,31 +460,185 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/app/installation.go:29-34",
+        "source/github/app/installation.go:195-212",
+        "source/github/app/installation.go:238-258",
+        "source/httpclient/oauth2.go:471-495",
+        "source/github/internal/rest/client.go:31"
+      ],
+      "finding": {
+        "category": "performance",
+        "end_line": 31,
+        "failure_scenario": "An installation token has under five minutes left and POST /app/installations/{id}/access_tokens accepts connections but does not answer. A call on any client built with the Installation reaches oauth2Auth.tokenOnce (source/httpclient/oauth2.go:478-495), finds the token due, joins the refresh and waits. exchangeTimeout ends the refresh after up to two minutes (three 30-second attempts and backoff take about 90 seconds). Only then is the unexpired stored token sent. tokenSource.keep suppresses exchanges for 30 seconds, after which the next request starts another exchange and all requests block again. Calls that would have succeeded immediately, or that have a shorter context deadline, fail or stall.",
+        "fingerprint": "e60885cc46f2",
+        "issue": "A renewal blocks every request, although the token held is still valid for up to five minutes. The five-minute margin is combined with a two-minute exchange bound, against httpclient's defaults of 30 seconds each. When the exchange endpoints are slow or hang, all callers of all clients sharing the Installation stall for up to two minutes, then get the token they could have used at once. The kept failure lasts only 30 seconds, so the stall repeats within the same window.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/app/installation.go",
+        "reviewed_head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+        "roots": [
+          5071326021
+        ],
+        "severity": "AMBER",
+        "start_line": 31,
+        "suggestion": "Bound a renewal made while an unexpired token is held much more tightly than a first exchange, for example with a shorter deadline in tokenSource.Token when now is before s.expiry, so that waiting requests fall back to the held token quickly."
+      },
+      "fingerprint": "e60885cc46f2",
+      "fix_files": [
+        "source/github/app/installation.go",
+        "source/github/app/installation_test.go",
+        "source/github/AGENTS.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 31,
+      "loses": "Every caller of every client sharing the Installation: calls the held token could serve at once stall for up to two minutes, or fail at their own context deadline, and again after each 30 s pause until the token expires.",
+      "needs": [
+        {
+          "condition": "GitHub's lookup or access_tokens endpoint accepts the request but does not answer in time, while the API call itself would be answered",
+          "line": "source/github/app/installation.go:308"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/github/app/installation.go",
+      "reachable_by": "source/github/app/example_test.go:35",
+      "reason": "The scenario follows from the code. Once the token is within renewalMargin (5 min) of its expiry, oauth2Auth.tokenOnce joins the refresh and every caller waits on flight.done. It returns the stored, still unexpired token only after the refresh fails. The refresh is bounded by exchangeTimeout (2 min), and one hung request already costs 30 s per attempt with up to three attempts. tokenSource.keep then suppresses another exchange for only 30 s, so the stall can recur within the same window. The Filter comment documents the wait and the fallback, but nothing shortens the wait while a usable token is held.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnExchangeHasLessTimeWhileTheLastTokenIsDueForRenewal",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/options.go:12",
+        "source/github/internal/rest/options.go:41-53",
+        "source/github/options.go:15-21",
+        "source/github/example_test.go:13-14",
+        "source/github/app/example_test.go:19-35"
+      ],
+      "finding": {
+        "category": "security",
+        "end_line": 46,
+        "failure_scenario": "An application calls github.NewClient(ua, github.Token(t), github.WithAPIURL(\"http://github.corp.example/api/v3\")), a mistyped scheme for a GitHub Enterprise Server, or app.New with the same option. rest.New and parseBaseURL (source/httpclient/client.go:292) accept http, and Bearer's sameOrigin matches http to http. The first request therefore carries `Authorization: Bearer <token>` in clear text. If the server redirects to https, the redirect is refused as off-origin, but the credential has already been sent. No caller in the tree passes a remote http URL; the trigger is the public option.",
+        "fingerprint": "f3928bdd3555",
+        "issue": "The change starts sending real credentials (a Token, the App's JWT, installation tokens) over a plain http API URL to any host. Only a doc comment says this is meant for a local server; no code restricts it. docs/THREAT_MODEL.md accepts unencrypted connections for \"Postgres, an S3-compatible store or a telemetry collector\" only, so `github` is not covered, and the change edits that document without recording the risk. At the origin base a non-empty Token was refused, so no credential could leave this way. The application or operator who sets the API URL already holds the credential. The party who gains is anyone on the network path, who can read a bearer token or a JWT that can mint installation tokens for its lifetime. The owner should confirm whether this gap is worth closing where the URL is set, or should be accepted explicitly.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/internal/rest/options.go",
+        "reviewed_head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+        "roots": [
+          5071326025
+        ],
+        "severity": "AMBER",
+        "start_line": 45,
+        "suggestion": "Either have the owner add `github` to the accepted-risk row on unencrypted connections in docs/THREAT_MODEL.md, or refuse a credential on an http API URL whose host is not loopback, in the constructor where the URL is resolved."
+      },
+      "fingerprint": "f3928bdd3555",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 45,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository's Go, Markdown, YAML and go.mod files for WithAPIURL, NewClient, NewReadClient, GITHUB_API_URL and imports of go.vipengele.org/github and github/app. Every WithAPIURL call is in a test or example of source/github itself; the http ones name local test servers, and the documented Enterprise Server use is https. No project, workflow, environment variable or document supplies a remote http URL, so the scenario is a configuration the code would accept but nobody ships or documents.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/github/internal/rest/options.go",
+      "reachable_by": null,
+      "reason": "The behaviour is real: with a remote http API URL the credential is sent in clear. But nothing that ships or is documented supplies that URL. The default is https, the option has no non-test caller, the GitHub Enterprise Server examples are https, and the option's documentation limits http to a server on the local machine and says the credential is readable on the path. The trigger is an application passing a URL its documentation rules out, not untrusted input. This does not rest on docs/THREAT_MODEL.md, whose unencrypted-connection row does not name github and which the change edits; whether to add github to that row stays the owner's choice.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cleartext-credential",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/options.go:12",
+        "source/github/internal/rest/options.go:41-53",
+        "source/github/internal/rest/client.go:92-97",
+        "source/github/options.go:15-21",
+        "source/github/example_test.go:13-14",
+        "source/github/app/example_test.go:19-35"
+      ],
+      "finding": {
+        "category": "security:cleartext-credential",
+        "end_line": 46,
+        "failure_scenario": "The input is the public option github.WithAPIURL; I found no non-test caller in the tree. An operator configures a tool for GitHub Enterprise Server with http://github.example.com/api/v3, a non-loopback host, and the tool passes it to github.NewClient with a Token or to app.New. rest.New and httpclient's parseBaseURL accept http. rest.Bearer and OAuth2's bound origin both match the http origin and set Authorization. The first request sends the credential in clear, with no error or log line. For an App, POST /app/installations/{id}/access_tokens also returns the installation token in clear. Someone on the path reads it and acts on the repositories until it expires, or for as long as a personal token lives. Before the change a non-empty Token was refused, so nothing could be sent this way.",
+        "fingerprint": "c241d7a41bdb",
+        "issue": "The change starts sending real credentials (a Token, an App's JWT, an installation token). It sends them in cleartext to any http API URL, although the comment says http is only for a server on the local machine. No code enforces or warns about that. docs/THREAT_MODEL.md accepts unencrypted connections only for Postgres, an S3-compatible store and a telemetry collector. The change edits that document's GitHub credential rules without recording this risk, so it widens an accepted risk without the owner confirming it. The harm is a leaked credential, usable by anyone on the network path. The operator or application that sets the URL already holds the credential, but the observer does not. The open question is whether the owner accepts this gap for GitHub as for the other three.",
+        "origin": "introduced",
+        "other_threads_text": [],
+        "path": "source/github/internal/rest/options.go",
+        "reviewed_head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+        "roots": [
+          5071326031
+        ],
+        "severity": "AMBER",
+        "start_line": 45,
+        "suggestion": "Have the owner confirm the risk by adding the GitHub API to the 'may be configured to run unencrypted' row of the accepted risks in docs/THREAT_MODEL.md. The package documentation already meets that row's condition. If the owner does not accept it, have the constructors refuse a credential on an http URL whose host is not loopback."
+      },
+      "fingerprint": "c241d7a41bdb",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 45,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository's Go, Markdown, YAML and go.mod files for WithAPIURL, NewClient, NewReadClient, GITHUB_API_URL and imports of the two packages. Only tests and examples of source/github use them; the http URLs there are local test servers and the Enterprise Server URLs are https. The operator-configured tool in the scenario does not exist in the tree, and no documentation shows or recommends a remote http URL.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/github/internal/rest/options.go",
+      "reachable_by": null,
+      "reason": "The code would send a Token, an App's JWT and the returned installation token in clear to a remote http API URL, as the finding says. Nothing supplies one: the default is https, no tool in the tree passes an operator's URL to github.WithAPIURL, and the module reads no API URL from the environment. The documented Enterprise Server URL is https, and http is documented as sending the credential unencrypted and as meant for a server on the local machine. This does not rest on docs/THREAT_MODEL.md, whose unencrypted-connection row does not name github and which the change edits; whether to extend that row stays the owner's choice.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
-    "opened_by": "run",
-    "pass": 3,
-    "review_base": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-28T07:19:33Z",
-      "available": true,
-      "cost_usd": 2.739095,
-      "docs_base": "acbd8417660855638c905aa7feac1567649d59f0",
-      "fingerprints": [
-        "c241d7a41bdb",
-        "e60885cc46f2",
-        "f3928bdd3555"
-      ],
-      "head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-28T07:16:07Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -560,6 +714,37 @@
           "5052d11a7d8d"
         ],
         "head": "8a778e51a6e800cbadcb0ebab8cdfe59bbcbc8f5",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "5e3f0e7ec64fc844b7fc6311a64058c7422d1877"
+      ],
+      "fingerprints": [
+        "c241d7a41bdb",
+        "e60885cc46f2",
+        "f3928bdd3555"
+      ],
+      "head_after": "5e3f0e7ec64fc844b7fc6311a64058c7422d1877",
+      "head_before": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
+      "pass": 3,
+      "recorded": "2026-12-28T07:27:30Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-28T07:19:33Z",
+        "available": true,
+        "cost_usd": 2.739095,
+        "docs_base": "acbd8417660855638c905aa7feac1567649d59f0",
+        "fingerprints": [
+          "c241d7a41bdb",
+          "e60885cc46f2",
+          "f3928bdd3555"
+        ],
+        "head": "d47b1bbd8e2b55ad13b7ad3e9e29a3bfafeae425",
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
