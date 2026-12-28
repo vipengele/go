@@ -41,6 +41,9 @@ func defaultOptions() options {
 // WithAPIURL sets the URL request paths are appended to, https://api.github.com by default. The URL
 // of a GitHub Enterprise Server carries a path, such as https://github.example.com/api/v3. An empty
 // apiURL keeps the default.
+//
+// An http URL sends the credential unencrypted, for anyone on the network path to read: a Token, or an
+// App's JWT and installation token. It is for a server on the local machine, such as one in a test.
 func WithAPIURL(apiURL string) Option {
 	return func(o *options) {
 		if apiURL != "" {
