@@ -1,0 +1,18 @@
+{
+  "branch": "claude/amazing-franklin-dxewli",
+  "created": "2026-12-28T06:14:47Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "b0f395d401ae0300ecb36b91945f8272c84ec042",
+    "opened_by": "run",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-28T06:14:47Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
