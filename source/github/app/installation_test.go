@@ -143,11 +143,16 @@ func TestTheOwnerAndTheRepoAreEscaped(t *testing.T) {
 
 func TestARepositoryWithoutTheAppIsErrNotInstalled(t *testing.T) {
 	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: answer(404, `{"message":"Not Found"}`)})
-	_, err := newInstallation(t, newApp(t, newKey(t), s.URL)).exchange(t.Context())
+	i := newInstallation(t, newApp(t, newKey(t), s.URL))
+	_, err := i.exchange(t.Context())
 
 	var status *github.StatusError
 	if !errors.Is(err, ErrNotInstalled) || !errors.As(err, &status) || status.StatusCode != http.StatusNotFound {
 		t.Errorf("err = %v", err)
+	}
+
+	if id, err := i.lookUpID(t.Context()); err == nil || id != 0 {
+		t.Errorf("lookUpID() = %d, %v, want 0 and an error", id, err)
 	}
 }
 
@@ -277,8 +282,13 @@ func TestAMalformedAnswerIsAnErrorThatQuotesNoToken(t *testing.T) {
 	}
 
 	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: answer(200, `{}`)})
-	if _, err := newInstallation(t, newApp(t, newKey(t), s.URL)).exchange(t.Context()); err == nil {
+	i := newInstallation(t, newApp(t, newKey(t), s.URL))
+	if _, err := i.exchange(t.Context()); err == nil {
 		t.Error("an answer without an id is no error")
+	}
+
+	if id, err := i.lookUpID(t.Context()); err == nil || id != 0 {
+		t.Errorf("lookUpID() = %d, %v, want 0 and an error", id, err)
 	}
 }
 

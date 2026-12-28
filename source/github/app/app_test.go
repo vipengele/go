@@ -210,8 +210,8 @@ func TestSlugIsReadWithASignedJWT(t *testing.T) {
 func TestAnAnswerWithoutASlugIsAnError(t *testing.T) {
 	s := newAPI(t, map[string]http.HandlerFunc{"GET /app": answer(200, `{}`)})
 
-	if slug, err := newApp(t, newKey(t), s.URL).Slug(t.Context()); err == nil {
-		t.Errorf("Slug() = %q, want an error", slug)
+	if slug, err := newApp(t, newKey(t), s.URL).Slug(t.Context()); err == nil || slug != "" {
+		t.Errorf("Slug() = %q, %v, want an empty slug and an error", slug, err)
 	}
 }
 
@@ -279,7 +279,10 @@ func TestAJWTIsSignedAfterTheWaitForARateLimit(t *testing.T) {
 
 func TestARejectedJWTIsATokenRejectedError(t *testing.T) {
 	s := newAPI(t, map[string]http.HandlerFunc{"GET /app": answer(401, "")})
-	_, err := newApp(t, newKey(t), s.URL).Slug(t.Context())
+	slug, err := newApp(t, newKey(t), s.URL).Slug(t.Context())
+	if slug != "" {
+		t.Errorf("Slug() = %q beside its error", slug)
+	}
 
 	var rejected *github.TokenRejectedError
 	if !errors.As(err, &rejected) {
@@ -328,6 +331,19 @@ func TestNewRefusesWhatCannotSign(t *testing.T) {
 	if _, err := New("", appID, good); err == nil {
 		t.Error("New() built an App without a user agent")
 	}
+}
+
+func TestNewRefusesAnAPIURLThatDoesNotParse(t *testing.T) {
+	const password = "hunter2"
+
+	_, err := New("tool", appID, pkcs1(newKey(t)), github.WithAPIURL("https://user:"+password+"@github.example.com/%zz"))
+
+	var config *httpclient.ConfigError
+	if !errors.As(err, &config) {
+		t.Fatalf("err = %v, want a *httpclient.ConfigError", err)
+	}
+
+	assertHoldsNone(t, fmt.Sprintf("%v %+v", err, err), password)
 }
 
 func TestNewLeavesTheCallersOptionsAsTheyAre(t *testing.T) {
