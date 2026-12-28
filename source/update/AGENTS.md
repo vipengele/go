@@ -52,7 +52,8 @@ golangci-lint run
 - `downgrade.go` — `Config.CheckDowngrade(ctx, tag)` and `downgradeFloor`. The floor is the higher of
   `State.HighestApplied` and the running `Version`, each ignored when not a release version. A tag
   strictly below it is a `*DowngradeError`; equal passes; a tag that is not a release version is
-  below every floor. It fails closed: an invalid `Config` or a `StateStore.Load` error is returned
+  below every floor. Where root does not read the state the floor is the running `Version`
+  (`statedir.go`). It fails closed: an invalid `Config` or a `StateStore.Load` error is returned
   as it is, never guessed around.
 - `state.go` — `State` (four keys, each omitted when zero: `last_attempt`, `latest_version`,
   `latest_channel`, `highest_applied`; a reader ignores unknown keys, so an older build rewriting the
@@ -60,19 +61,24 @@ golangci-lint run
   channel reads as empty), the `StateStore` interface and `fileStore`,
   the default store: `update-state.json` in the state dir through `go.vipengele.org/cli/state`
   (ADR-0081). `Save` creates the directory 0700 and writes the file 0600; a missing or corrupt file
-  loads as the zero `State`, an unreadable one is an error. It takes no lock. `StateStore.Load` and
+  loads as the zero `State`, as does any file where root reads nothing (`loadStateFile`); an
+  unreadable one is an error. It takes no lock. `StateStore.Load` and
   `Save` honour `ctx`: the background check's bound depends on it. `fileStore` returns `ctx.Err()`
   at once for a done `ctx` and runs its I/O on a goroutine otherwise, abandoning it when `ctx` ends
   (the write is atomic); the unexported `readFile` and `writeFile` fields are the test seam.
 - `statedir.go` — `makeStateDir`, the one way the StateDir is created: `dirLocker`, `fileStore` and
-  `fileCache` call it before they write. With effective uid 0 it creates nothing and returns an error
-  unless root owns the directory and every directory above it (missing ones are passed over), because
-  what root creates in a user's directory under `sudo -E` the user cannot read. Every caller ignores
-  that error, so such a run updates but records no `HighestApplied`, caches no response and abandons
-  its background check; reads are not affected. `state.WithInheritedOwner` and
-  `filelock.WithInheritedOwner` do not fit here: they are safe only where every directory above is
-  root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads the owner. The tests gated on uid 0 run
-  in the `test as root` step of `ci-test.yml`, whose list names each.
+  `fileCache` call it before they write. `loadStateFile`, the one way a file in it is read. Both ask
+  `checkStateDirOwner`, which with effective uid 0 refuses unless root owns the directory and every
+  directory above it (missing ones are passed over): what root creates in a user's directory under
+  `sudo -E` the user cannot read, and what root reads there the user wrote. A refused `makeStateDir`
+  creates nothing and returns an error every caller ignores; a refused `loadStateFile` opens nothing
+  and returns the zero value. So such a run updates but records no `HighestApplied`, takes the running
+  `Version` as the downgrade floor, sends unconditional requests and abandons its background check at
+  the lock. An owner that cannot be found is an error for both, unless a directory above is another
+  account's. `state.WithInheritedOwner` and `filelock.WithInheritedOwner` do not fit here: they are
+  safe only where every directory above is root's. `ownerOf` (`owner_unix.go`, `owner_other.go`) reads
+  the owner. The tests gated on uid 0 run in the `test as root` step of `ci-test.yml`, whose list names
+  each.
 - `check.go` — `checkInputs` and `checkInputsFrom` (everything the gates read, through the `Config`
   seams, from a resolved `Config` and the stored `State`), `eligibility` and its `checkReason`: the
   gates in order are dev build, CI, no terminal, disabled, opted out
@@ -308,11 +314,12 @@ golangci-lint run
 - `extract_zip.go` — the zip extractor and its entry policy (`zipEntryCheck`).
 - `target.go` — `Config.Target` (the executable with symlinks resolved, absolute), `Config.CheckWritable`
   (create and remove a temp file in the target's directory), `fsSteps` (the unexported filesystem
-  seam: createTemp, remove, chmod, rename, evalSymlinks, stat, abs, run), `defaultSteps` and `fsError`,
+  seam: createTemp, remove, lstat, ownerIDs, geteuid, chown, chmod, rename, evalSymlinks, stat,
+  abs, run), `defaultSteps` and `fsError`,
   which maps a permission failure and a read-only file system (EROFS), each with its own hint, to
   `*PermissionError`.
 - `install.go` — `Config.Install`, `Installed` (`Path`, `Backup`, `Discard`, `Rollback`),
-  `checkBackupGuard` (shared by `Apply` and `Install`) and `backupLocked`. `install_windows_test.go` replaces a running executable on Windows.
+  `takeAttributes`, `checkBackupGuard` (shared by `Apply` and `Install`) and `backupLocked`. `install_windows_test.go` replaces a running executable on Windows.
 - `release.go` — `Config.CheckRelease`: refuses a development build with a `*DevBuildError`.
 - `preflight.go` — `Preflight` (a tool's hook over a `StagedBinary`; an error vetoes the install),
   `StagedBinary` and `Config.CheckStaged(ctx, s, sel)`: runs the staged binary with `version --json`
@@ -320,7 +327,7 @@ golangci-lint run
   runs each `Config.Preflight` hook in order. `Config.PreflightTimeout` (default 10s, not negative)
   kills the run. The binary's standard output is capped at 64 KiB. Every refusal is a
   `*PreflightError`; a done `ctx` returns its own error. It closes the staged file's write
-  descriptor (a file open for writing cannot be run) and neither keeps nor discards the `*Staged`.
+  descriptor (a file open for writing cannot be run; `Staged.pinFile`) and neither keeps nor discards the `*Staged`.
 - `apply.go` — `Config.Apply(ctx, sel, opts...)`, eleven steps stopping at the first error: 1
   CheckManaged, 2 CheckWritable, 3 CheckDowngrade of `sel.Tag` (skipped, with its State read, by
   `AllowDowngrade()`), 4 the `BackupGuard` (`ErrBackupInUse` when in use, its error wrapped when it
@@ -456,9 +463,15 @@ golangci-lint run
 ## Install contract
 
 - `Install` order (ADR-0022): reject a nil `*Staged`; `resolve` the `Config`; resolve the target
-  (`Executable`, `filepath.EvalSymlinks`, `filepath.Abs`); stat it for its mode; check the staged
-  file's directory is the target's; `Keep` the staged file; chmod it by path to the target's
-  `Mode().Perm()` (setuid, setgid and sticky are dropped); ask `Config.BackupGuard`, when set, and
+  (`Executable`, `filepath.EvalSymlinks`, `filepath.Abs`); stat it for its owner, group and mode; check the staged
+  file's directory is the target's; `Staged.pinFile` closes the staged file for
+  writing (`CheckStaged` may have done so) and keeps a read-only handle to it, so no other file gets
+  its inode number; `takeAttributes` refuses another file at the staged path (another account may
+  write to the directory) and through that handle gives the staged file the target's gid,
+  its `Mode().Perm()` (setuid, setgid and sticky are dropped) and then its uid, the ids on Unix only
+  and where they differ. As root a refusal fails the install, but for EINVAL, an id the user namespace
+  does not map; any other user tries the group alone and a failure is ignored. A group not kept
+  leaves the file's own group the bits of everybody else; `Keep` it; ask `Config.BackupGuard`, when set, and
   refuse with `ErrBackupInUse` when it reports the backup in use (a failing guard refuses with its
   error wrapped); rename the target to `<target>.old`; rename the staged file to the target.
   Nothing at the target or its backup changes before the first rename. The public `Install` asks
@@ -550,8 +563,8 @@ golangci-lint run
   is wall-clock time, while `Now` stamps state only. The fourth is the `runtime.GOOS` the
   `UpdateCheckHooks` pre-run hook passes to `removeStaleBackupOnHost`: it is the host's, which
   decides whether a backup can be removed while open, while `Config.GOOS` is the target platform's.
-  The fifth is the effective uid and the directory owners `makeStateDir` reads, which
-  `makeStateDirAs` takes as arguments for its test.
+  The fifth is the effective uid and the directory owners `makeStateDir` and `loadStateFile` read,
+  which `makeStateDirAs` and `loadStateFileAs` take as arguments for their tests.
 - A test that executes a staged file (any real `Apply` or `CheckStaged`, `updatecmd` tests included)
   does not call `t.Parallel()`: a process forked by a parallel test inherits the staged file's
   write descriptor until it execs, and the exec then fails with `ETXTBSY` ("text file busy").

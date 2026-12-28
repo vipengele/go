@@ -34,6 +34,11 @@ type Staged struct {
 	// Keep and Discard comes first.
 	closed  bool
 	settled bool
+	// pin is a read-only handle to the file f created, nil until [Staged.pinFile] opens it. While it
+	// is open the file's inode number is given to no other file.
+	pin *os.File
+	// pinned describes the file pin was opened on.
+	pinned os.FileInfo
 }
 
 // Name is the path of the staged binary.
@@ -50,6 +55,7 @@ func (s *Staged) Keep() error {
 		return nil
 	}
 	s.settled = true
+	_ = s.pin.Close()
 	return s.closeFile()
 }
 
@@ -61,9 +67,49 @@ func (s *Staged) Discard() error {
 		return nil
 	}
 	s.settled = true
+	_ = s.pin.Close()
 	closeErr := s.closeFile()
 	removeErr := s.remove(s.f.Name())
 	return errors.Join(closeErr, wrapNonNil("update: removing staged binary", removeErr))
+}
+
+// pinFile closes the staged binary's write descriptor as closeFile does, leaving the file open as
+// s.pin, for reading alone, until Keep or Discard. Another account may be able to write to the
+// directory, so a file at the staged path that is not the one f created is an error, which every
+// later call returns too. Once the file is pinned, pinFile does nothing and returns nil.
+func (s *Staged) pinFile() error {
+	if s.closed {
+		_, err := s.pin.Stat()
+		return wrapNonNil("update: staged binary is settled or was refused", err)
+	}
+
+	created, err := s.f.Stat()
+	if err == nil {
+		s.pin, err = openStaged(s.f.Name())
+	}
+
+	if err == nil {
+		s.pinned, err = s.pin.Stat()
+	}
+
+	if err == nil {
+		err = s.checkPinned(created)
+	}
+
+	if err != nil {
+		_ = s.pin.Close()
+	}
+
+	return errors.Join(wrapNonNil("update: reopening staged binary", err), s.closeFile())
+}
+
+// checkPinned returns nil when info describes the file pin was opened on.
+func (s *Staged) checkPinned(info os.FileInfo) error {
+	if !os.SameFile(s.pinned, info) {
+		return errStagedReplaced
+	}
+
+	return nil
 }
 
 // closeFile closes the staged binary's write descriptor without settling it: [Staged.Discard]

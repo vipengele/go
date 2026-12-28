@@ -125,7 +125,8 @@ golangci-lint run
 - `Env.IsTerminal` with a nil `Env.Terminal` answers false for a non-file stream and panics for a
   stream with an `Fd() uintptr` method: build the `Env` with `cli/core` or set `Env.Terminal`.
 - `Env.Interrupts` is a plain `<-chan struct{}`: the first value cancels the run's context, the second
-  abandons the run with exit code 130, and nil watches nothing. `spec` registers no signal handler;
+  abandons the run with exit code 130, and nil watches nothing. `cli/core` ignores the values while
+  `config edit` has the user's editor open (ADR-0017). `spec` registers no signal handler;
   `cli/core` does and feeds the channel (ADR-0070). `Resolved` copies it unchanged.
 - `commons` is a sibling required at its last tag in `go.mod` and developed through the root
   `go.work` (ADR-0053).

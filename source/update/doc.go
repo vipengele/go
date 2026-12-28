@@ -67,8 +67,9 @@
 // Homebrew prefixes are known, so an install under another prefix is missed. The container check
 // is a heuristic: InContainer reports what the environment and the filesystem suggest.
 // [Config.Install] replaces the executable [Config.Target] names, symbolic links resolved, with a
-// [*Staged] binary that lives in Target's directory. It copies the executable's permission bits to
-// the staged file, renames the executable to a backup beside it, ".old" after its name, and renames
+// [*Staged] binary that lives in Target's directory. It copies the executable's permission bits and,
+// on Unix, as far as the system allows, its owner and group to the staged file, renames the
+// executable to a backup beside it, ".old" after its name, and renames
 // the staged file into place; if that second rename fails, the backup is renamed back. The two
 // renames are what let Windows replace a running executable, which it can rename but not overwrite.
 // Install owns the [*Staged] as Extract owns the archive. The returned [*Installed] keeps the

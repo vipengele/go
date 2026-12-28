@@ -314,6 +314,34 @@ func TestInTxCommitsAndRollsBack(t *testing.T) {
 	}
 }
 
+// pgx closes the connection of a statement it gives up on, so a cancelled caller gets the cancellation
+// alone and not the rollback that has no connection left.
+func TestInTxReturnsTheCancellationAloneWhenAStatementIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	p := connect(t, postgres.Direct, postgres.PoolConfig{MaxConns: 1})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	var fnErr error
+
+	err := postgres.InTx(ctx, p, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		_, fnErr = tx.Exec(ctx, "SELECT pg_sleep(30)")
+
+		return fnErr
+	})
+	if !errors.Is(err, context.Canceled) || err != fnErr {
+		t.Fatalf("InTx: %v, want the error of the statement alone, %v", err, fnErr)
+	}
+
+	if err := p.Ping(t.Context()); err != nil {
+		t.Fatalf("Ping: %v, want the pool to have its connection back", err)
+	}
+}
+
 // A pooled pool with a floor of 0 closes every connection once they have idled out, so an idle
 // service holds no connection to a database that scales to zero.
 func TestIdlePooledPoolDrainsToZeroConnections(t *testing.T) {

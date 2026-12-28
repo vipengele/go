@@ -28,7 +28,8 @@ type Env struct {
 	// stream that is not a file and to panic for one that is.
 	Terminal func(Stream) bool
 	// Interrupts delivers the interrupt signals the process receives. The first value cancels the
-	// run's context; the second abandons the run with exit code 130. Nil watches nothing.
+	// run's context; the second abandons the run with exit code 130. While "config edit" of cli/core
+	// has the user's editor open, a value is taken and has no effect. Nil watches nothing.
 	Interrupts <-chan struct{}
 }
 

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -20,7 +21,8 @@ type UpdateGuard interface {
 	Boot(ctx context.Context) (bool, error)
 
 	// Confirm records the update the running build belongs to as good. With no update pending it
-	// does nothing.
+	// does nothing. An error that matches ErrBackupKept means that the update is confirmed and only the
+	// backup of the previous binary was not removed.
 	Confirm(ctx context.Context) error
 
 	// UncountBoot takes back the attempt Boot counted for this boot, which ends with the build neither
@@ -33,11 +35,13 @@ type UpdateGuard interface {
 // with no "member" and the error under "err": msgUpdateRollbackUnrecorded at Warn for a rollback
 // whose record Boot failed to store, which the next boot of the restored build records,
 // msgUpdateConfirmFailed at Error for a Confirm that failed, which leaves the update pending, so
-// the next boot counts another attempt, and msgUpdateUncountFailed at Error for an UncountBoot that
-// failed, which leaves the attempt counted.
+// the next boot counts another attempt, msgUpdateBackupKept at Warn for a Confirm whose error matches
+// ErrBackupKept, and msgUpdateUncountFailed at Error for an UncountBoot that failed, which leaves the
+// attempt counted.
 const (
 	msgUpdateRollbackUnrecorded = "update rollback not recorded"
 	msgUpdateConfirmFailed      = "update confirm failed"
+	msgUpdateBackupKept         = "update confirmed, backup not removed"
 	msgUpdateUncountFailed      = "update boot attempt not taken back"
 )
 
@@ -61,7 +65,10 @@ func bootUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) error {
 
 // confirmUpdate runs the Confirm of g and logs its error, which never ends the run.
 func confirmUpdate(ctx context.Context, g UpdateGuard, log *logging.Logger) {
-	if err := g.Confirm(ctx); err != nil {
+	switch err := g.Confirm(ctx); {
+	case errors.Is(err, ErrBackupKept):
+		log.LogAttrs(ctx, slog.LevelWarn, msgUpdateBackupKept, slog.Any("err", err))
+	case err != nil:
 		log.LogAttrs(ctx, slog.LevelError, msgUpdateConfirmFailed, slog.Any("err", err))
 	}
 }

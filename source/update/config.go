@@ -121,11 +121,12 @@ type Config struct {
 	// that variable is set. Only the state directory is resolved, so the home directory is needed
 	// only when the state directory itself falls back to it. An explicit StateDir is used as given.
 	//
-	// A process running as root on Unix creates and writes nothing in StateDir unless root owns it
-	// and every directory above it; those that do not exist are passed over. Files root left in a
-	// user's directory, as an update run with sudo -E would, are ones the user cannot read. Such a
-	// run still updates, and still reads the state there, but its HighestApplied is not recorded and
-	// its background check learns of no release.
+	// A process running as root on Unix creates, writes and reads nothing in StateDir unless root
+	// owns it and every directory above it; those that do not exist are passed over. Files root left
+	// in a user's directory, as an update run with sudo -E would, are ones the user cannot read, and
+	// files root read there would be ones the user can write. Such a run still updates, but it caches
+	// no response, only the running Version is the floor of [Config.CheckDowngrade], its
+	// HighestApplied is not recorded and its background check announces no release.
 	//
 	// A tool that runs as root over such a directory and sets one of StateStore and Locker sets both:
 	// the default Locker fails before a StateStore is reached, and the default store records no
@@ -166,8 +167,8 @@ type Config struct {
 	// value or one under 1 hour is invalid.
 	CheckInterval time.Duration
 	// StateStore keeps the state of the update check between runs. Nil means a store of the file
-	// "update-state.json" in the resolved StateDir, whose Save fails where StateDir says root writes
-	// nothing.
+	// "update-state.json" in the resolved StateDir, whose Save fails and whose Load is the
+	// zero State where StateDir says root writes and reads nothing.
 	StateStore StateStore
 	// CheckWait is the longest the background check may delay the command's exit. Zero means 250
 	// milliseconds; a negative value or one over 2 seconds is invalid.

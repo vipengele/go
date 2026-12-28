@@ -129,8 +129,13 @@
 // while an earlier one is pending. Each installed update is recorded as pending with
 // [selfupdate.Machine.Begin], and rolled back when that fails, so the daemon's next boots judge
 // the new build and confirm it or restore the previous binary. The command then restarts the
-// service when it runs the installed binary and is running, and waits until it runs again; a
-// stopped, starting, failed or unknown service is left alone with a message, and a binary no
-// service manager runs is reported as one nothing restarts. Only a restarted service that does not
-// come up fails the command once the update is recorded.
+// service when it runs the installed binary and is running, and waits until the update is confirmed
+// or rolled back, for two minutes by default. It restores the previous binary itself, and fails, when
+// the service says it may not, or does not run at the end of the wait; an update a running service has
+// not confirmed by then stays pending, with a warning. A stopped, starting, failed or unknown service
+// is left alone with a message, and a binary no service manager runs is reported as one nothing
+// restarts.
+//
+// NewUpdate returns "update-rollback" beside it, with which an operator puts the previous binary of a
+// pending update back.
 package daemoncmd

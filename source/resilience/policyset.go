@@ -96,9 +96,9 @@ type PolicySet struct {
 // Built-in defaults: timeout 30s; retry 3 attempts, exponential backoff from 100ms by 2 capped at
 // 10s with full jitter; circuit breaker opening at 50% failures over a window of 20 calls once it
 // holds 10, open for 30s, 3 half-open calls; rate limiter 100 permits per second with no burst and
-// no wait; bulkhead 10 concurrent, no queue. A modifier that sets WindowTime needs nothing else; a
-// bulkhead modifier that sets MaxQueue above 0 must also set MaxWait; a retry modifier that sets
-// Backoff replaces it whole.
+// no wait; bulkhead 10 concurrent, no queue. A modifier that sets WindowTime needs nothing else; one
+// that sets WindowCalls below MinCalls must also lower MinCalls; a bulkhead modifier that sets
+// MaxQueue above 0 must also set MaxWait; a retry modifier that sets Backoff replaces it whole.
 func NewPolicySet(opts ...SetOption) (*PolicySet, error) {
 	st := setSettings{clock: clock.System()}
 	for _, opt := range opts {

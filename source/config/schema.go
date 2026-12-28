@@ -232,6 +232,17 @@ func (s *Schema) Removed(key string) (hint string, ok bool) {
 	return hint, ok
 }
 
+// leadsToRemoved reports whether key matches, as Lookup matches, a proper prefix of a removed key.
+func (s *Schema) leadsToRemoved(key string) bool {
+	prefix := matchKey(key) + "."
+	for removed := range s.removed {
+		if strings.HasPrefix(removed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // schemaBuilder collects the fields of a struct and every problem found while reflecting it.
 type schemaBuilder struct {
 	fields    []Field

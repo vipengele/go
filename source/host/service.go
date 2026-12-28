@@ -23,8 +23,8 @@ type Service interface {
 	Done() <-chan struct{}
 
 	// Err reports why the Service exited, once Done is closed: nil, an error, or a *PanicError for
-	// work that panicked. After Stop, an error wrapping context.Canceled reports only that the
-	// Service was stopped.
+	// work that panicked. After Stop, context.Canceled, itself or wrapped, reports only that the
+	// Service was stopped. Joined with any other error it is a failure.
 	Err() error
 
 	// Stop asks the Service to exit and returns once it has released everything it holds, or ctx

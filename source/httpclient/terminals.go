@@ -382,15 +382,23 @@ func (c *cappedBody) Close() error {
 // full send buffer can delay by up to the 5 seconds crypto/tls allows, and the failure of a blocked
 // read with it.
 type upgradedBody struct {
+	ctx  context.Context
 	body io.ReadCloser
 	stop func() bool
 	once sync.Once
 	err  error
 }
 
-// Read reads from the body.
+// Read reads from the body. An io.EOF met once the context has ended is returned as the context's
+// error: over TLS the peer can answer the close_notify of the context's close before the connection
+// is closed, and the io.EOF that ends the read then says nothing of the stream being complete.
 func (u *upgradedBody) Read(p []byte) (int, error) {
-	return u.body.Read(p)
+	n, err := u.body.Read(p)
+	if errors.Is(err, io.EOF) && u.ctx.Err() != nil {
+		err = u.ctx.Err()
+	}
+
+	return n, err
 }
 
 // Close stops watching the context and closes the body.
@@ -432,7 +440,7 @@ func (u *upgradedHalfCloseBody) CloseWrite() error {
 // closeWhenDone returns body as an upgradedBody closed when ctx ends, keeping the Write and
 // CloseWrite methods body implements.
 func closeWhenDone(ctx context.Context, body io.ReadCloser) io.ReadCloser {
-	u := &upgradedBody{body: body}
+	u := &upgradedBody{ctx: ctx, body: body}
 	u.stop = context.AfterFunc(ctx, func() { _ = u.close() })
 
 	w, ok := body.(io.Writer)

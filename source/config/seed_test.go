@@ -141,6 +141,7 @@ func TestSeedRoundTripsAwkwardStrings(t *testing.T) {
 	type config struct {
 		Text  string
 		Items []string
+		Names map[string]string
 	}
 	for _, s := range []string{
 		"", " ", "yes", "no", "on", "true", "False", "null", "~", "123", "-1", "0x1F", "1e3", ".inf",
@@ -148,10 +149,10 @@ func TestSeedRoundTripsAwkwardStrings(t *testing.T) {
 		"'single'", `"double"`, "- dash", "? question", "[list]", "{map}", "*alias", "&anchor",
 		"!tag", "@at", "`tick", "%percent", "|", ">", "a,b", "<<", "---", "...",
 		"line\nbreak", "trailing newline\n", "two\n\n", "\nleading newline", " indented\nblock",
-		"unicode é ✓",
+		"\ttab\nblock", "\t\n", "unicode é ✓",
 	} {
 		path := seedPath(t)
-		defaults := config{Text: s, Items: []string{s, s + "x"}}
+		defaults := config{Text: s, Items: []string{s, s + "x"}, Names: map[string]string{s: s}}
 		if _, err := Seed(path, defaults); err != nil {
 			t.Fatalf("Seed(%q): %v", s, err)
 		}
@@ -160,7 +161,7 @@ func TestSeedRoundTripsAwkwardStrings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load(%q): %v", s, err)
 		}
-		if v := got.Value(); v.Text != s || len(v.Items) != 2 || v.Items[0] != s {
+		if v := got.Value(); !reflect.DeepEqual(v, defaults) {
 			t.Errorf("seeded %q, read back %q\nfile:\n%s", s, v, readSeed(t, path))
 		}
 	}

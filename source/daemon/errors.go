@@ -13,6 +13,10 @@ var ErrReloadTimeout = errors.New("daemon: member reload timed out")
 // RestartRequested, which also looks through joined errors.
 var ErrRestartRequired = errors.New("daemon: restart required")
 
+// ErrBackupKept is matched by the error of an UpdateGuard's Confirm that recorded the update as good
+// and could not remove the backup of the previous binary.
+var ErrBackupKept = errors.New("daemon: update confirmed, backup not removed")
+
 // ErrAlreadyRunning reports that another instance of the tool holds the instance lock. The error
 // AcquireInstance returns is an *AlreadyRunningError, which matches it under errors.Is.
 var ErrAlreadyRunning = errors.New("daemon: already running")

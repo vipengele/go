@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -202,6 +203,87 @@ func TestFileStoreCorruptRecordIsAnError(t *testing.T) {
 				t.Errorf("file = %q, want it untouched: %q", got, content)
 			}
 		})
+	}
+}
+
+func TestFileStoreCutsAReasonThatWouldNotLoad(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ reason, want string }{
+		"at the limit":      {reason: strings.Repeat("a", 4096), want: strings.Repeat("a", 4096)},
+		"over the limit":    {reason: strings.Repeat("a", 2<<20), want: strings.Repeat("a", 4096)},
+		"within a sequence": {reason: strings.Repeat("a", 4095) + "é", want: strings.Repeat("a", 4095)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := NewFileStore(recordPath(t))
+
+			err := store.Update(t.Context(), func(rec Record) (Record, error) {
+				rec.Status, rec.Reason = StatusPending, tc.reason
+				return rec, nil
+			})
+			if err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+
+			if got := load(t, store).Reason; got != tc.want {
+				t.Errorf("Reason holds %d bytes, want %d", len(got), len(tc.want))
+			}
+		})
+	}
+}
+
+func TestFileStoreFollowsNoLinkOutOfItsDirectory(t *testing.T) {
+	t.Parallel()
+
+	outside, path := recordPath(t), recordPath(t)
+	writeRaw(t, outside, `{"status":"pending"}`)
+
+	if err := os.Symlink(outside, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+
+	if rec, err := NewFileStore(path).Load(t.Context()); err == nil || errors.Is(err, state.ErrCorrupt) {
+		t.Errorf("Load = %+v, %v, want an error of opening the file", rec, err)
+	}
+}
+
+func TestFileStoreReadsNoMoreThanTheLimit(t *testing.T) {
+	t.Parallel()
+
+	path := recordPath(t)
+	store := NewFileStore(path)
+	record := func(size int) string {
+		const open, rest = "{", `"to_version":"v1.1.0","status":"pending"}`
+		return open + strings.Repeat(" ", size-len(open)-len(rest)) + rest
+	}
+
+	writeRaw(t, path, record(1<<20))
+
+	if got := load(t, store); got.ToVersion != newVersion {
+		t.Errorf("record = %+v, want the one at the limit", got)
+	}
+
+	writeRaw(t, path, record(1<<20+1))
+
+	if rec, err := store.Load(t.Context()); !errors.Is(err, state.ErrCorrupt) || rec != (Record{}) {
+		t.Errorf("Load = %+v, %v, want the zero Record and an error matching state.ErrCorrupt", rec, err)
+	}
+}
+
+func TestFileStoreBelowAFileIsAnError(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a path below a file as missing")
+	}
+
+	file := recordPath(t)
+	writeRaw(t, file, "")
+
+	if _, err := NewFileStore(filepath.Join(file, "up.json")).Load(t.Context()); err == nil || errors.Is(err, state.ErrCorrupt) {
+		t.Errorf("Load error = %v, want one of opening the file", err)
 	}
 }
 

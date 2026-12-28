@@ -782,9 +782,9 @@ func declaredFor[T any](byKey map[string]T, status int) (found T, declared bool)
 }
 
 func (w *response) stream() {
-	w.mode = streamed
 	replaceHeader(w.outer.Header(), w.sent)
-	w.outer.WriteHeader(w.status)
+	w.outer.WriteHeader(w.status) // panics on an invalid status, with nothing sent
+	w.mode = streamed
 }
 
 func (w *response) refuse(keyword, location string) {
@@ -819,13 +819,23 @@ func (w *response) FlushError() error {
 	}
 	switch w.mode {
 	case streamed:
-		return http.NewResponseController(w.outer).Flush()
+		if err := http.NewResponseController(w.outer).Flush(); err != nil {
+			return begunError{err}
+		}
+		return nil
 	case refused:
 		return w.err
 	default:
 		return nil
 	}
 }
+
+// begunError is the error of a flush that failed once the status was sent. ResponseBegun tells that to the
+// middleware of httpserver, which takes http.ErrNotSupported alone to mean that nothing was sent.
+type begunError struct{ error }
+
+func (e begunError) Unwrap() error     { return e.error }
+func (begunError) ResponseBegun() bool { return true }
 
 // SetReadDeadline sets the read deadline of the request, as http.ResponseController does.
 func (w *response) SetReadDeadline(deadline time.Time) error {

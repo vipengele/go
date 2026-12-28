@@ -36,7 +36,8 @@ go mod tidy
   `Do`, `State` and `Snapshot`, so those emit `EventCircuitState` and `Pending()` stays 0. One
   mutex guards the state and listeners run after it is released; outcomes of an earlier
   generation (bumped on open, close, reset, force) are discarded. A call override
-  (`WithFailurePredicate`) only runs for a failed attempt whose outcome is not ignored.
+  (`WithFailurePredicate`) never sees a success or a caller's ended context. A refusal other than a
+  timeout that the predicate rejects is ignored, not a success.
 - `NewRateLimiter` returns the concrete `*RateLimiter` for `Acquire` and `TryAcquire`. The bucket
   (`ratelimit_bucket.go`) is a time debt (`theoretical`, a GCRA), not a counter: no timer, no
   goroutine, and every duration saturates. A call that waits reserves first, so later callers queue

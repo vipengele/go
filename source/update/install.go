@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -22,23 +24,33 @@ const (
 // errNoStaged reports a nil [*Staged] passed to [Config.Install] or [Config.CheckStaged].
 var errNoStaged = errors.New("update: no staged binary to install")
 
+// errStagedReplaced reports a file at the staged binary's path that is not the one extracted.
+var errStagedReplaced = errors.New("another file took the staged binary's place")
+
 // Install replaces the executable [Config.Target] names with the staged binary, keeping the
 // previous binary as a backup until the returned [*Installed] settles it. Install owns staged: it
 // settles it whether it succeeds or fails, and on every failure the staged file is removed, with an
-// error removing it joined onto the error returned.
+// error removing it joined onto the error returned. A staged binary already settled is a failure.
 //
 // The steps run in this order, and each failure stops the ones after it:
 //
 //  1. The Config is resolved and the executable located as Target does. A symbolic link leading
 //     nowhere, or a path that does not exist, returns the wrapped [filepath.EvalSymlinks] error.
-//  2. The executable's mode is read.
+//  2. The executable's owner, group and mode are read.
 //  3. The staged file's directory, its symbolic links resolved, must be the executable's
 //     directory, so that both renames stay in one directory on one filesystem. Extract it into the
 //     directory of Target.
-//  4. staged is kept: closed and left on disk.
-//  5. The staged file takes the executable's permission bits; setuid, setgid and sticky are not
-//     copied. This happens before any rename, so the binary never sits at the executable's path
-//     with the staged mode.
+//  4. staged is closed for writing.
+//  5. The staged file takes the executable's group, permission bits and owner, the group and the
+//     owner on Unix alone and where they differ, so an account that could run the executable still
+//     can after an update run as root, for which a refusal fails the install. Any other user keeps
+//     the group alone, and only where the system lets them, and so does uid 0 of a user namespace
+//     that does not map the ids. Where the group is not kept, the staged file's own group gets the
+//     bits of everybody else. setuid, setgid and sticky are not copied. This happens before any
+//     rename, so the binary never sits at the executable's path with the staged owner or mode.
+//     Another file or a symbolic link in the staged file's place fails the install: it is removed,
+//     and the owner and mode of the file it is or leads to are not changed. staged is then kept:
+//     closed and left on disk.
 //  6. [Config.BackupGuard], when set, is asked whether the backup is in use, with a background
 //     context. A backup in use refuses the install with [ErrBackupInUse], and a guard that fails
 //     refuses it with the guard's error, wrapped.
@@ -115,12 +127,12 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 		return nil, abandon(err)
 	}
 
-	if err := staged.Keep(); err != nil {
+	if err := staged.pinFile(); err != nil {
 		return nil, abandon(err)
 	}
 
-	if err := s.chmod(name, info.Mode().Perm()); err != nil {
-		return nil, abandon(fsError("chmod", name, err))
+	if err := errors.Join(takeAttributes(staged, info, s), staged.Keep()); err != nil {
+		return nil, abandon(err)
 	}
 
 	backup := target + backupSuffix
@@ -149,6 +161,81 @@ func (c Config) installWithin(ctx context.Context, staged *Staged, s fsSteps) (*
 	}
 
 	return &Installed{path: target, backup: backup, goos: r.GOOS, steps: s}, nil
+}
+
+// takeAttributes gives the pinned staged binary the owner, group and permission bits of the executable
+// exe describes. An account that can write to the directory can put another file or a link at the
+// staged binary's path at any moment, and by path it could make root change a file of its choosing.
+// So both change through the pinned handle, and another file at the path fails the install.
+func takeAttributes(staged *Staged, exe fs.FileInfo, s fsSteps) error {
+	name := staged.Name()
+
+	info, err := s.lstat(name)
+	if err == nil {
+		err = staged.checkPinned(info)
+	}
+
+	if err != nil {
+		return fsError("stat", name, err)
+	}
+
+	return giveAttributes(staged.pin, info, exe, s)
+}
+
+// giveAttributes gives the staged file f, which info describes, the group, the permission bits and
+// the owner of the executable exe describes, the first and the last where they differ. The owner
+// comes last, since changing the mode of another account's file takes a right of its own
+// (CAP_FOWNER on Linux). Only root can give a file to another account, so any other user leaves the
+// owner alone.
+//
+// Where the group cannot be kept, the one f has gets no more than everybody else: the group bits
+// were meant for the executable's group.
+func giveAttributes(f *os.File, info, exe fs.FileInfo, s fsSteps) error {
+	uid, gid := s.ownerIDs(exe)
+	stagedUID, stagedGID := s.ownerIDs(info)
+	mode := exe.Mode().Perm()
+
+	if gid != stagedGID {
+		kept, err := changeOwner(f, stagedUID, gid, s)
+		if err != nil {
+			return err
+		}
+
+		if !kept {
+			gid = stagedGID
+			mode = mode&^0o070 | mode&0o007<<3
+		}
+	}
+
+	if err := s.chmod(f, mode); err != nil {
+		return fsError("chmod", f.Name(), err)
+	}
+
+	if uid == stagedUID || s.geteuid() != 0 {
+		return nil
+	}
+
+	_, err := changeOwner(f, uid, gid, s)
+
+	return err
+}
+
+// changeOwner gives f to uid and gid and reports whether the system allowed it. A refusal is an
+// error for root alone, and not where it is EINVAL: a user namespace that does not map the id
+// answers that, and uid 0 there is an ordinary user outside it.
+func changeOwner(f *os.File, uid, gid int, s fsSteps) (bool, error) {
+	err := s.chown(f, uid, gid)
+
+	switch {
+	case err == nil:
+		return true, nil
+	case s.geteuid() != 0 || errors.Is(err, syscall.EINVAL):
+		return false, nil
+	case errors.Is(err, fs.ErrPermission):
+		return false, &PermissionError{Path: f.Name(), Op: "chown", Hint: ownerHint, Err: err} // [lydite:exclude_from_mutation][the caller reads no answer beside an error]
+	default:
+		return false, fsError("chown", f.Name(), err) // [lydite:exclude_from_mutation][the caller reads no answer beside an error]
+	}
 }
 
 // checkBackupGuard returns nil when c has no [Config.BackupGuard] or the guard reports the backup

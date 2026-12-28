@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"go.vipengele.org/daemon"
 )
 
 func TestNoBackupErrorNamesTheBackup(t *testing.T) {
@@ -36,6 +38,10 @@ func TestBackupRemovalErrorNamesTheBackupAndWrapsTheCause(t *testing.T) {
 
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("errors.Is(%v, fs.ErrPermission) = false", err)
+	}
+
+	if !errors.Is(err, daemon.ErrBackupKept) || errors.Is(err, daemon.ErrRestartRequired) {
+		t.Errorf("%v does not match daemon.ErrBackupKept alone", err)
 	}
 
 	var target *BackupRemovalError

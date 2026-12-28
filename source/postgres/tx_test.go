@@ -147,6 +147,51 @@ func TestInTxJoinsAFailedRollbackToFnError(t *testing.T) {
 	}
 }
 
+// unsentError is a failure pgx reports of a statement it never sent, as on a closed connection.
+type unsentError struct{ sent bool }
+
+func (e unsentError) Error() string     { return "conn closed" }
+func (e unsentError) SafeToRetry() bool { return !e.sent }
+
+func TestInTxDropsARollbackACancelledTransactionCouldNotSend(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		cancelled bool
+		rollback  unsentError
+		joined    bool
+	}{
+		"cancelled, not sent": {true, unsentError{}, false},
+		"cancelled, sent":     {true, unsentError{sent: true}, true},
+		"live, not sent":      {false, unsentError{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			tx := &fakeTx{rollbackErr: tt.rollback}
+			fnErr := fmt.Errorf("query: %w", context.Canceled)
+
+			err := InTx(ctx, &fakeBeginner{tx: tx}, pgx.TxOptions{}, func(context.Context, pgx.Tx) error {
+				if tt.cancelled {
+					cancel()
+				}
+
+				return fnErr
+			})
+			if !errors.Is(err, fnErr) || errors.Is(err, tt.rollback) != tt.joined {
+				t.Fatalf("InTx: %v, want %v, joined with the rollback's error: %t", err, fnErr, tt.joined)
+			}
+
+			if tx.rollbacks != 1 {
+				t.Fatalf("rollbacks %d, want 1", tx.rollbacks)
+			}
+		})
+	}
+}
+
 func TestInTxRollsBackAndReraisesAPanic(t *testing.T) {
 	t.Parallel()
 

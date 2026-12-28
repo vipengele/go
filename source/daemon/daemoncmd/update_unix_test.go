@@ -17,6 +17,7 @@ func TestUpdateRestartsAServiceWhoseBinaryLinksToTheInstalledOne(t *testing.T) {
 		t.Fatalf("Symlink: %v", err)
 	}
 	mgr := newSequence(nil, service.StateRunning)
+	mgr.on = map[string]func(){"Restart": f.confirm(t)}
 	cfg := f.config(mgr.managerFunc())
 	cfg.ServiceBinary = link
 
@@ -24,6 +25,6 @@ func TestUpdateRestartsAServiceWhoseBinaryLinksToTheInstalledOne(t *testing.T) {
 	if r.err != nil {
 		t.Fatalf("Run error = %v, want nil", r.err)
 	}
-	assertCalls(t, mgr.fakeManager, "manager", "Status", "Restart", "Status")
+	assertCalls(t, mgr.fakeManager, "manager", "Status", "Restart")
 	f.assertInstalled(t)
 }

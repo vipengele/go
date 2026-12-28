@@ -3,9 +3,12 @@ package conversational
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vipengele.org/ai/core"
 )
@@ -135,6 +138,155 @@ func TestToolRun(t *testing.T) {
 			for _, c := range content {
 				if ai.IsCacheable(c) {
 					t.Fatalf("content %+v keeps its cacheable mark", c)
+				}
+			}
+		})
+	}
+}
+
+// version decodes itself from JSON, ticket from text; each refuses a value starting with "secret-value"
+// with an error that quotes it.
+type version string
+
+func (v *version) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, (*string)(v)); err != nil {
+		return fmt.Errorf("version: %w", err)
+	}
+	return refuse(string(*v))
+}
+
+type ticket string
+
+func (t *ticket) UnmarshalText(b []byte) error {
+	*t = ticket(b)
+	return refuse(string(b))
+}
+
+// spanFrom is a span that decodes itself by the method of encoding/json/v2 alone.
+type spanFrom struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (s *spanFrom) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	b, err := d.ReadValue()
+	if err != nil {
+		return err
+	}
+	return (*span)(s).UnmarshalJSON(b)
+}
+
+func refuse(s string) error {
+	if strings.HasPrefix(s, "secret-value") {
+		return errString("refused " + s)
+	}
+	return nil
+}
+
+// span decodes itself as a whole: it needs both of its members, so neither decodes alone.
+type span struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (s *span) UnmarshalJSON(b []byte) error {
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	if m["from"] == "" || m["to"] == "" {
+		return errString("a member is missing")
+	}
+	s.From, s.To = m["from"], m["to"]
+	return refuse(s.To)
+}
+
+type bookingIn struct {
+	When    time.Time `json:"when"`
+	Version version   `json:"version"`
+	Ticket  ticket    `json:"ticket"`
+	Leg     struct {
+		At time.Time `json:"at"`
+		N  int       `json:"n"`
+	} `json:"leg"`
+	Stops []time.Time `json:"stops"`
+	Span  span        `json:"span"`
+	Plain plain       `json:"plain"`
+	Days  int         `json:"days"`
+}
+
+// plain returns the error of its decoder as it is; wrapping decodes itself and wraps the error.
+type plain string
+
+func (p *plain) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*string)(p)) }
+
+type wrapping struct {
+	Days int  `json:"days"`
+	Span span `json:"span"`
+}
+
+func (w *wrapping) UnmarshalJSON(b []byte) error {
+	type alias wrapping
+	if err := json.Unmarshal(b, (*alias)(w)); err != nil {
+		return fmt.Errorf("wrapping: %w", err)
+	}
+	return nil
+}
+
+func TestToolRunNamesTheFieldOfARefusedValue(t *testing.T) {
+	const (
+		anyValue = "invalid input: a value has the wrong format"
+		notJSON  = "invalid input: not a valid JSON document"
+	)
+	field := func(name string) string {
+		return `invalid input: field "` + name + `": the value has the wrong format`
+	}
+	typed := func(name, typ string) string { return `invalid input: field "` + name + `": expected ` + typ }
+	from := handler(t, "t", func(context.Context, spanFrom) (Result, error) { return Result{}, nil })
+	wraps := handler(t, "t", func(context.Context, wrapping) (Result, error) { return Result{}, nil })
+	booking := handler(t, "t", func(context.Context, bookingIn) (Result, error) { return Result{}, nil })
+	itself := handler(t, "t", func(context.Context, span) (Result, error) { return Result{}, nil })
+	pointer := handler(t, "t", func(context.Context, *span) (Result, error) { return Result{}, nil })
+	const ok = `"2026-01-02T03:04:05Z"`
+	tests := []struct {
+		name  string
+		tool  Tool
+		input string
+		want  string
+	}{
+		{"time.Time", booking, `{"ticket":"a","when":"secret-value"}`, field("when")},
+		{"UnmarshalJSON", booking, `{"when":` + ok + `,"version":"secret-value"}`, field("version")},
+		{"UnmarshalJSON wrapping a type error", booking, `{"version":["secret-value"]}`, field("version")},
+		{"UnmarshalJSON returning a type error", booking, `{"span":{"from":1,"to":"b"}}`, field("span")},
+		{"UnmarshalJSON returning a type error of the value", booking, `{"plain":["secret-value"]}`, field("plain")},
+		{"type error named like a sound member", booking, `{"span":{"days":1},"days":1}`, field("span")},
+		{"type error beside a refused value", booking, `{"days":"secret-value","when":"secret-value"}`, typed("days", "int")},
+		{"type error after a refused value", booking, `{"when":"secret-value","days":"secret-value"}`, typed("days", "int")},
+		{"type error of another field at the same path", booking, `{"span":{"days":1},"days":"secret-value"}`, typed("days", "int")},
+		{"nested type error", booking, `{"leg":{"n":"secret-value"}}`, typed("leg.n", "int")},
+		{"repeated member of the wrong type", booking, `{"days":"secret-value","days":1}`, anyValue},
+		{"repeated member with a type error inside", booking, `{"span":{"from":1},"span":{"from":"a","to":"b"}}`, anyValue},
+		{"input that decodes itself and wraps a type error", wraps, `{"days":"secret-value"}`, anyValue},
+		{"input that decodes itself with a type error inside", wraps, `{"span":{"from":1,"to":"b"}}`, anyValue},
+		{"input that decodes itself by UnmarshalJSONFrom", from, `{"from":"a","to":"secret-value"}`, anyValue},
+		{"UnmarshalText", booking, `{"when":` + ok + `,"ticket":"secret-value"}`, field("ticket")},
+		{"two refused values", booking, `{"when":"secret-value","ticket":"secret-value"}`, field("ticket")},
+		{"nested object", booking, `{"when":` + ok + `,"leg":{"at":"secret-value"}}`, field("leg")},
+		{"slice", booking, `{"when":` + ok + `,"stops":[` + ok + `,"secret-value"]}`, field("stops")},
+		{"field that needs all its members", booking, `{"span":{"from":"a","to":"secret-value"}}`, field("span")},
+		{"repeated member", booking, `{"when":"secret-value","when":` + ok + `}`, anyValue},
+		{"input that decodes itself", itself, `{"from":"a","to":"secret-value"}`, anyValue},
+		{"pointer to an input that decodes itself", pointer, `{"from":"a","to":"secret-value"}`, anyValue},
+		{"truncated", booking, `{"when":"secret-value"`, notJSON},
+		{"trailing data", booking, `{"when":"secret-value"} secret-value`, notJSON},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Repeated, since a field picked in map order would differ between runs.
+			for range 20 {
+				content, isError := tc.tool.run(t.Context(), json.RawMessage(tc.input))
+				if text := content[0].(ai.Text).Text; !isError || text != tc.want {
+					t.Fatalf("run() = %q, %v, want the error %q", text, isError, tc.want)
 				}
 			}
 		})

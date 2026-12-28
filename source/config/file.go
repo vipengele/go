@@ -133,6 +133,10 @@ type FileProvider struct {
 // map key written twice, and, for a list merged by a key (Field.Merge), an element whose merge key
 // is missing or empty or holds the same value as an earlier element's.
 //
+// A mapping under a key that leads to a removed key, such as "log:" when "log.level" is removed, is
+// reported by the keys below it, even where the field of that key holds a single value or is not
+// one the file may set.
+//
 // Each origin and each problem names the base name of the file and a line, "config.yaml:12": the
 // base name keeps messages the same wherever the program runs from. A problem within a collection
 // also names the path of the value within the file, its list indexes counted in that file, such as
@@ -264,10 +268,11 @@ func (l *fileLoader) fail(line int, format string, args ...any) {
 // failIn reports a problem with a key of the element or map at path, which the problem starts with.
 // A problem at the top level of the file, where path is nil, names no path.
 func (l *fileLoader) failIn(path []pathStep, line int, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
 	if path != nil {
-		format = formatPath(path) + ": " + format
+		msg = formatPath(path) + ": " + msg
 	}
-	l.fail(line, format, args...)
+	l.fail(line, "%s", msg)
 }
 
 func (l *fileLoader) origin(n *yaml.Node) string {
@@ -309,6 +314,16 @@ func (l *fileLoader) mapping(s *scope, n *yaml.Node, prefix string) {
 // pair records in s the value v of key, written as key and at the line of key node k.
 func (l *fileLoader) pair(s *scope, key string, k, v *yaml.Node) {
 	field, ok := s.schema.Lookup(key)
+	full := s.removedKey(key)
+	hint, removed := l.schema.Removed(full)
+	// A mapping that leads to a removed key is read for the keys below it, also under a field of
+	// single values, which takes no mapping. A mapping under a collection holds its elements instead,
+	// and an empty one has no key to report.
+	collection := ok && field.kind != KindValue
+	if v.Kind == yaml.MappingNode && len(v.Content) != 0 && !removed && !collection && l.schema.leadsToRemoved(full) {
+		l.mapping(s, v, key)
+		return
+	}
 	if !ok {
 		_, group := s.groups[matchKey(key)]
 		switch {
@@ -317,7 +332,7 @@ func (l *fileLoader) pair(s *scope, key string, k, v *yaml.Node) {
 		case group:
 			l.failIn(s.path, k.Line, "key %q names a group of keys, not a value; it takes a mapping, not %s", key, kindName(v))
 		default:
-			if hint, removed := l.schema.Removed(s.removedKey(key)); removed {
+			if removed {
 				l.failIn(s.path, k.Line, "key %q was removed: %s", key, hint)
 				return
 			}

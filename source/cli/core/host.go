@@ -150,7 +150,7 @@ func (a *App) Report(err error) int {
 
 // commandExit is the exit of a Task whose command ended with a code other than [ExitOK] and
 // [ExitInterrupted] and has written its error. It does not unwrap to that error: a Host drops an
-// exit that wraps [context.Canceled] or [host.ErrStop], and the exit code with it.
+// exit whose every leaf is [context.Canceled] or [host.ErrStop], and the exit code with it.
 type commandExit struct{ code int }
 
 func (e *commandExit) Error() string { return fmt.Sprintf("exit code %d", e.code) }

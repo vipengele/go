@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -205,6 +206,72 @@ func TestEditDeclinedLeavesTheOriginalUntouched(t *testing.T) {
 			assertNoTempDir(t, opts.Path)
 		})
 	}
+}
+
+func TestEditRefusesALink(t *testing.T) {
+	const original = "name: tool\n"
+	for _, tt := range []struct {
+		name string
+		// relative is what the link holds, or empty for the absolute path of the target.
+		relative string
+		missing  bool
+	}{
+		{name: "absolute"},
+		{name: "relative", relative: filepath.Join("..", "dotfiles", "dot.yaml")},
+		{name: "dangling", missing: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(dir, "dotfiles", "dot.yaml")
+			path := filepath.Join(dir, "tool", "config.yaml")
+			if err := errors.Join(os.Mkdir(filepath.Dir(target), 0o700), os.Mkdir(filepath.Dir(path), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.missing {
+				if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(cmp.Or(tt.relative, target), path); err != nil {
+				t.Skipf("no symbolic links: %v", err)
+			}
+			r := runEdit(t, config.Options[testConfig]{Path: path, Defaults: defaults(), Editor: neverCalled(t)}, terminalEnv(""))
+			want := "config edit: " + path + " is a symbolic link to " + target +
+				`: edit that file, then run "config validate"`
+			if r.err == nil || r.err.Error() != want {
+				t.Errorf("Run = %v, want %q", r.err, want)
+			}
+			assertNoTempDir(t, path)
+			if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+				t.Errorf("Lstat = %v, %v; want the link kept", info, err)
+			}
+			if tt.missing {
+				if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("Lstat of the target = %v, want it not made", err)
+				}
+				return
+			}
+			assertFile(t, target, original)
+			assertNoTempDir(t, target)
+		})
+	}
+}
+
+func TestEditFollowsALinkedDirectory(t *testing.T) {
+	opts, _ := editWith(t, "name: tool\n", validEdit)
+	file, link := opts.Path, filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(file), link); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	opts.Path = filepath.Join(link, filepath.Base(file))
+	if r := runEdit(t, opts, terminalEnv("")); r.err != nil {
+		t.Fatalf("Run: %v", r.err)
+	}
+	assertFile(t, file, validEdit)
+	assertNoTempDir(t, file)
 }
 
 func TestEditReadsEveryAnswerFromOneReader(t *testing.T) {

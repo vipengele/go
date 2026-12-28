@@ -361,9 +361,10 @@ _Avoid_: acknowledge, commit, accept
 
 **Rollback**:
 Putting the previous **Managed binary** back in place of an updated one that did not **Confirm**,
-and then recording that it was done. It happens when the **Boot attempt**s run out or when the build
-reports its own failure, never after a **Confirm**: a later failure is an ordinary crash. It does not
-lower the **Watermark** (ADR-0027, ADR-0033).
+and then recording that it was done. It happens when the **Boot attempt**s run out, when the build
+reports its own failure, when the service does not run at the end of the update command's wait, or when an
+operator runs `update-rollback` (ADR-0100), never after a **Confirm**: a later failure is an ordinary
+crash. It does not lower the **Watermark** (ADR-0027, ADR-0033).
 _Avoid_: revert, downgrade (a downgrade is a chosen older version), undo
 
 **Update status**:
@@ -695,7 +696,8 @@ _Avoid_: HTTP error, API error
 **Token source**:
 What obtains an OAuth2 access token for `httpclient`'s authentication **Filter**, by calling a token
 endpoint. The one that ships authenticates with a client's credentials. The Filter asks it for a
-token only when the **Token store** holds none that is usable.
+token when the **Token store** holds none, or one that is due for replacement, expired or rejected; a
+token that is only due is still sent in the meantime.
 _Avoid_: token provider, authenticator (an `httpserver` term)
 
 **Token store**:

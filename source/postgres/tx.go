@@ -32,7 +32,9 @@ type beginner interface {
 // slog logger, since there is no error to join it to.
 //
 // The rollback runs on ctx without its cancellation, bounded by five seconds, so a transaction
-// whose caller has given up is still rolled back rather than left to the server to notice.
+// whose caller has given up is still rolled back rather than left to the server to notice. When ctx
+// ended a statement of fn, pgx has closed the connection, which rolls back too: InTx then returns fn's
+// error alone, not joined with a rollback that could not be sent.
 func InTx(ctx context.Context, b beginner, opts pgx.TxOptions, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	tx, err := b.BeginTx(ctx, opts)
 	if err != nil {
@@ -59,11 +61,14 @@ func InTx(ctx context.Context, b beginner, opts pgx.TxOptions, fn func(ctx conte
 	returned = true
 
 	if fnErr != nil {
-		if err := rollback(ctx, tx); err != nil {
-			return errors.Join(fnErr, err)
+		err := rollback(ctx, tx)
+		// pgx closes the connection of a statement ctx cuts short, and the server then rolls back by
+		// itself: a rollback with no connection to go out on is no failure beside the cancellation.
+		if err == nil || ctx.Err() != nil && pgconn.SafeToRetry(err) {
+			return fnErr
 		}
 
-		return fnErr
+		return errors.Join(fnErr, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -188,6 +188,11 @@ func TestNewPolicySetValidatesEagerly(t *testing.T) {
 			"policy set", "WithSetListener",
 		},
 		{
+			"min calls above window calls",
+			[]resilience.SetOption{resilience.WithNameConfig("a", func(c *resilience.CircuitConfig) { c.WindowCalls = 5 })},
+			"a/circuit-breaker", "MinCalls",
+		},
+		{
 			"empty name",
 			[]resilience.SetOption{resilience.WithNameConfig("", func(*resilience.TimeoutConfig) {})},
 			"policy set", "WithNameConfig",
@@ -392,8 +397,8 @@ func TestPipelineTreatsRefusalsAndTimeoutsEachWay(t *testing.T) {
 		}
 		cb, _ := resilience.Get[resilience.CircuitConfig](s, "svc")
 		snap := cb.(*resilience.CircuitBreaker).Snapshot()
-		if snap.Failures != 0 {
-			t.Errorf("breaker failures = %d, want 0", snap.Failures)
+		if snap.Calls != 1 || snap.Failures != 0 {
+			t.Errorf("breaker counts %d calls and %d failures, want 1 and 0", snap.Calls, snap.Failures)
 		}
 	})
 
@@ -439,8 +444,8 @@ func TestPipelineTreatsRefusalsAndTimeoutsEachWay(t *testing.T) {
 			t.Errorf("retry attempts = %d, want 2: the refusal was retried", got)
 		}
 		cb, _ := resilience.Get[resilience.CircuitConfig](s, "svc")
-		if snap := cb.(*resilience.CircuitBreaker).Snapshot(); snap.Failures != 0 {
-			t.Errorf("breaker failures = %d, want 0", snap.Failures)
+		if snap := cb.(*resilience.CircuitBreaker).Snapshot(); snap.Calls != 1 || snap.Failures != 0 {
+			t.Errorf("breaker counts %d calls and %d failures, want 1 and 0", snap.Calls, snap.Failures)
 		}
 	})
 
