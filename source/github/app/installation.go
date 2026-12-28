@@ -30,8 +30,8 @@ const (
 	renewalMargin = 5 * time.Minute
 	// exchangeTimeout bounds one exchange, all its requests and what is sent again of them.
 	exchangeTimeout = 2 * time.Minute
-	// failureKept is how long a failed exchange other than a rate-limited one is not repeated while
-	// the last token is unexpired.
+	// failureKept is how long a failed renewal other than a rate-limited one is not repeated, at most
+	// until the token held expires.
 	failureKept = 30 * time.Second
 )
 
@@ -157,8 +157,10 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 // or with a *httpclient.TokenEndpointError when the exchange took two minutes. The error for a
 // repository without the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
 //
-// A failed exchange is not repeated at once: a rate-limited one not before its RetryAt, and any other
-// not for 30 seconds while the last token is unexpired. Until then its error stands for the exchange.
+// An exchange that fails in the last five minutes of the last token is not repeated at once: a
+// rate-limited one not before its RetryAt, any other not for 30 seconds, and neither past the expiry of
+// that token. Until then its error stands for the exchange. Any other failed exchange is repeated by the
+// next request that needs a token.
 //
 // A 401 has the request, a write included, sent once more with another token, and fails it with the
 // error of the exchange when that gives none. A second 401 is a *github.TokenRejectedError.
@@ -178,14 +180,14 @@ func isSegment(name string) bool {
 }
 
 // tokenSource is the httpclient.TokenSource that exchanges for the token of an Installation. It keeps
-// the error of a failed exchange, since httpclient asks it again at each request while a token is due
-// for renewal.
+// the error of an exchange that fails while the last token is due for renewal and unexpired, since
+// httpclient asks it again at each request then. It keeps no other error.
 type tokenSource struct {
 	installation *Installation
 
 	// mu is not held during an exchange: httpclient can start one while another still hangs.
 	mu sync.Mutex
-	// failure is the error that stands for an exchange before retryAt.
+	// failure is the error that stands for an exchange before retryAt, which is never past expiry.
 	failure error
 	retryAt time.Time
 	// expiry is that of the last token returned, zero before the first.
@@ -235,17 +237,25 @@ func (s *tokenSource) kept() error {
 	return nil
 }
 
-// keep has err stand for the exchanges until GitHub's rate limit ends, or for failureKept but not past
-// the expiry of the last token.
+// keep has err stand for the exchanges until GitHub's rate limit ends, or for failureKept, but not past
+// the expiry of the last token. While that token is not due for renewal, no error stands.
 func (s *tokenSource) keep(err error) {
-	retryAt := s.installation.app.clock.Now().Add(failureKept)
+	now := s.installation.app.clock.Now()
+
+	retryAt := now.Add(failureKept)
+	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
+		retryAt = limit.RetryAt
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if limit, ok := errors.AsType[*github.RateLimitError](err); ok {
-		retryAt = limit.RetryAt
-	} else if s.expiry.Before(retryAt) {
+	// failure is nil here: the exchange that returned the token cleared it.
+	if now.Before(s.expiry.Add(-renewalMargin)) {
+		return
+	}
+
+	if s.expiry.Before(retryAt) {
 		retryAt = s.expiry
 	}
 

@@ -542,9 +542,8 @@ func TestAFailedExchangeReachesTheCallerAtOnce(t *testing.T) {
 	} {
 		s := newAPI(t, map[string]http.HandlerFunc{lookupLine: tc.lookup})
 		// The clock stands still, so a wait or a backoff would never end.
-		clk := clocktest.New(start())
-		c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk))),
-			rest.WithRateLimitCeiling(time.Hour))
+		a := newApp(t, newKey(t), s.URL, github.WithClock(clocktest.New(start())))
+		c := newClient(t, newInstallation(t, a), rest.WithRateLimitCeiling(time.Hour))
 
 		for line, call := range calls(c) {
 			before := len(s.lines())
@@ -558,51 +557,59 @@ func TestAFailedExchangeReachesTheCallerAtOnce(t *testing.T) {
 			if got := s.lines()[before:]; !slices.Equal(got, []string{lookupLine}) {
 				t.Errorf("%s, %s: requests = %q", name, line, got)
 			}
-
-			// Only a rate limit is kept while no token is held, so only it needs the clock to move.
-			if isA[*github.RateLimitError](err) {
-				clk.Advance(time.Second)
-			}
 		}
 	}
 }
 
-func TestARateLimitedFirstExchangeIsNotRepeatedBeforeItsRetryAt(t *testing.T) {
+func TestAFailedExchangeForARejectedTokenIsRepeatedByTheNextCall(t *testing.T) {
 	clk := clocktest.New(start())
-	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", "60")
-		answer(429, "")(w, r)
-	}})
+	issued := issue(clk)
+
+	var exchanges atomic.Int32
+
+	s := newAPI(t, map[string]http.HandlerFunc{
+		lookupLine: answer(200, `{"id":7}`),
+		tokenLine: func(w http.ResponseWriter, r *http.Request) {
+			if exchanges.Add(1) == 2 {
+				w.Header().Set("Retry-After", "60")
+				answer(429, "")(w, r)
+
+				return
+			}
+
+			issued(w, r)
+		},
+		readLine: func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "Bearer "+secretToken+"1" {
+				answer(401, "")(w, r)
+
+				return
+			}
+
+			answer(200, "{}")(w, r)
+		},
+	})
 	c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk))))
 
-	for _, step := range []struct {
-		advance  time.Duration
-		requests int
-		retryAt  time.Time
-	}{
-		{0, 1, start().Add(time.Minute)},
-		{time.Minute - time.Nanosecond, 1, start().Add(time.Minute)},
-		{time.Nanosecond, 2, start().Add(2 * time.Minute)},
-	} {
-		clk.Advance(step.advance)
+	if err := read(t.Context(), c); !isA[*github.RateLimitError](err) {
+		t.Errorf("the rejected token: err = %v", err)
+	}
 
-		err := read(t.Context(), c)
-
-		limit, ok := errors.AsType[*github.RateLimitError](err)
-		if !ok || !limit.RetryAt.Equal(step.retryAt) || len(s.lines()) != step.requests {
-			t.Errorf("at %v: err = %v after %q", clk.Now(), err, s.lines())
-		}
+	if err := read(t.Context(), c); err != nil || exchanges.Load() != 3 {
+		t.Errorf("the next call: err = %v after %q", err, s.lines())
 	}
 }
 
 func TestAFailedRenewalIsNotRepeatedAtOnceWhileATokenIsHeld(t *testing.T) {
 	for name, tc := range map[string]struct {
-		hangs    bool
-		kept     time.Duration
-		rejected func(error) bool
+		// retryAfter is the header of the 429 that answers the renewal, which hangs when it is empty.
+		retryAfter string
+		kept       time.Duration
+		rejected   func(error) bool
 	}{
-		"a rate limit": {false, time.Minute, isA[*github.RateLimitError]},
-		"a timeout": {true, 30 * time.Second, func(err error) bool {
+		"a rate limit":                       {"60", time.Minute, isA[*github.RateLimitError]},
+		"a rate limit longer than the token": {"99999999999999999999", 5 * time.Minute, isA[*github.RateLimitError]},
+		"a timeout": {"", 30 * time.Second, func(err error) bool {
 			return isA[*httpclient.TokenEndpointError](err) && errors.Is(err, context.DeadlineExceeded) &&
 				!errors.Is(err, context.Canceled)
 		}},
@@ -618,12 +625,12 @@ func TestAFailedRenewalIsNotRepeatedAtOnceWhileATokenIsHeld(t *testing.T) {
 				switch {
 				case !failing.Load():
 					issued(w, r)
-				case tc.hangs:
+				case tc.retryAfter == "":
 					arrived <- struct{}{}
 
 					<-r.Context().Done()
 				default:
-					w.Header().Set("Retry-After", "60")
+					w.Header().Set("Retry-After", tc.retryAfter)
 					answer(429, "")(w, r)
 				}
 			},

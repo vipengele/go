@@ -33,6 +33,7 @@ golangci-lint run
   Installation's Filter, which would wait on itself.
 - The exchange runs on the context of the request that started it, with that caller's
   `httpclient.Attributes` hidden.
-- `app`'s token source keeps the error of a failed exchange: `httpclient.OAuth2` keeps none, and in the
-  last five minutes of a token would exchange again, and wait for it, at every call.
+- `app`'s token source keeps the error of an exchange that fails in the last five minutes of the last
+  token, until the rate limit ends or for 30 seconds, never past the token's expiry: `httpclient.OAuth2`
+  keeps none, and would exchange again, and wait for it, at every call. No other error is kept.
 - `.toleo.yaml` excludes the project from releases, so no tag is cut for it.
