@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.vipengele.org/github"
@@ -49,8 +48,6 @@ type Installation struct {
 	app *App
 	// lookup is the path that answers with the installation of the repository.
 	lookup string
-	// id is the installation's id, 0 while it is not known. A copy of the Installation shares it.
-	id     *atomic.Int64
 	narrow narrowing
 	// filter holds the token. A copy of the Installation shares it.
 	filter httpclient.Filter
@@ -124,7 +121,6 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 	i := &Installation{
 		app:    a,
 		lookup: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation",
-		id:     &atomic.Int64{},
 	}
 
 	for _, opt := range opts {
@@ -280,14 +276,8 @@ func (c withoutAttributes) Value(key any) any {
 
 // exchange returns a new installation token. Its errors quote no token.
 func (i *Installation) exchange(ctx context.Context) (httpclient.Token, error) {
-	if id := i.id.Load(); id != 0 {
-		token, err := i.tokenOf(ctx, id)
-		if !errors.Is(err, github.ErrNotFound) {
-			return token, err
-		}
-		// The App is uninstalled, or installed again under another id: the lookup tells which.
-	}
-
+	// A repository moved to another account can have another installation while the old one still
+	// exists, so each exchange asks which it is.
 	id, err := i.lookUpID(ctx)
 	if err != nil {
 		return httpclient.Token{}, err
@@ -307,8 +297,7 @@ func notInstalled(err error) error {
 	return err
 }
 
-// tokenOf returns a new token of the installation id. A 404 drops the id, unless an overlapping exchange
-// has replaced it.
+// tokenOf returns a new token of the installation id.
 func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token, error) {
 	req := rest.Request{Method: http.MethodPost, Path: fmt.Sprintf("/app/installations/%d/access_tokens", id)}
 	if i.narrow.Repositories != nil || i.narrow.Permissions != nil {
@@ -318,10 +307,6 @@ func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token,
 	// A token whose answer is lost is unused until it expires, so the request is sent again like a read.
 	resp, err := i.app.exchanges.Read(ctx, req)
 	if err != nil {
-		if errors.Is(err, github.ErrNotFound) {
-			i.id.CompareAndSwap(id, 0)
-		}
-
 		return httpclient.Token{}, err
 	}
 
@@ -338,7 +323,7 @@ func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token,
 	return httpclient.Token{AccessToken: answer.Token, Expiry: answer.ExpiresAt}, nil
 }
 
-// lookUpID asks for the id of the installation and keeps it for the next exchanges.
+// lookUpID asks for the id of the installation.
 func (i *Installation) lookUpID(ctx context.Context) (int64, error) {
 	resp, err := i.app.exchanges.Read(ctx, rest.Request{Method: http.MethodGet, Path: i.lookup})
 	if err != nil {
@@ -352,8 +337,6 @@ func (i *Installation) lookUpID(ctx context.Context) (int64, error) {
 	if json.Unmarshal(resp.Body, &answer) != nil || answer.ID <= 0 {
 		return 0, fmt.Errorf("github: GET %s: the answer holds no installation id", i.lookup)
 	}
-
-	i.id.Store(answer.ID)
 
 	return answer.ID, nil
 }

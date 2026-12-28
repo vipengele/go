@@ -37,7 +37,7 @@ func newInstallation(t *testing.T, a *App, opts ...InstallationOption) *Installa
 	return i
 }
 
-func TestEachExchangeSignsANewJWTAndTheIDIsLookedUpOnce(t *testing.T) {
+func TestEachExchangeSignsANewJWTAndLooksUpTheID(t *testing.T) {
 	key := newKey(t)
 	clock := clocktest.New(start())
 	s := newAPI(t, map[string]http.HandlerFunc{
@@ -59,11 +59,11 @@ func TestEachExchangeSignsANewJWTAndTheIDIsLookedUpOnce(t *testing.T) {
 		clock.Advance(time.Hour)
 	}
 
-	if got, want := s.lines(), []string{lookupLine, tokenLine, tokenLine}; !slices.Equal(got, want) {
+	if got, want := s.lines(), []string{lookupLine, tokenLine, lookupLine, tokenLine}; !slices.Equal(got, want) {
 		t.Fatalf("requests = %q, want %q", got, want)
 	}
 
-	for n, at := range []time.Time{start(), start(), start().Add(time.Hour)} {
+	for n, at := range []time.Time{start(), start(), start().Add(time.Hour), start().Add(time.Hour)} {
 		if exp := claimsOf(t, &key.PublicKey, s.requests[n].jwt)["exp"]; exp != float64(at.Add(9*time.Minute).Unix()) {
 			t.Errorf("request %d: exp = %v", n, exp)
 		}
@@ -151,34 +151,32 @@ func TestARepositoryWithoutTheAppIsErrNotInstalled(t *testing.T) {
 	}
 }
 
-func TestAKeptIDThatIsGoneIsLookedUpAgainInTheSameExchange(t *testing.T) {
-	const newTokenLine = "POST /app/installations/8/access_tokens"
+func TestAnExchangeAsksForTheTokenOfTheInstallationTheLookupAnswers(t *testing.T) {
+	const otherTokenLine = "POST /app/installations/8/access_tokens"
 
 	for name, tc := range map[string]struct {
 		lookup http.HandlerFunc
 		want   error
 		lines  []string
 	}{
-		"a reinstall":  {answer(200, `{"id":8}`), nil, []string{tokenLine, lookupLine, newTokenLine}},
-		"an uninstall": {answer(404, ""), ErrNotInstalled, []string{tokenLine, lookupLine}},
+		"another installation": {answer(200, `{"id":8}`), nil, []string{lookupLine, otherTokenLine}},
+		"no installation":      {answer(404, ""), ErrNotInstalled, []string{lookupLine}},
 	} {
-		var gone atomic.Bool
+		var changed atomic.Bool
 
-		change := func(before, after http.HandlerFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, r *http.Request) {
-				if gone.Load() {
-					after(w, r)
+		// The first installation still issues tokens after the lookup stops answering it.
+		s := newAPI(t, map[string]http.HandlerFunc{
+			lookupLine: func(w http.ResponseWriter, r *http.Request) {
+				if changed.Load() {
+					tc.lookup(w, r)
 
 					return
 				}
 
-				before(w, r)
-			}
-		}
-		s := newAPI(t, map[string]http.HandlerFunc{
-			lookupLine:   change(answer(200, `{"id":7}`), tc.lookup),
-			tokenLine:    change(answer(201, tokenBody), answer(404, "")),
-			newTokenLine: answer(201, tokenBody),
+				answer(200, `{"id":7}`)(w, r)
+			},
+			tokenLine:      answer(201, tokenBody),
+			otherTokenLine: answer(201, tokenBody),
 		})
 		i := newInstallation(t, newApp(t, newKey(t), s.URL))
 
@@ -186,7 +184,7 @@ func TestAKeptIDThatIsGoneIsLookedUpAgainInTheSameExchange(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		gone.Store(true)
+		changed.Store(true)
 
 		before := len(s.lines())
 		if _, err := i.exchange(t.Context()); !errors.Is(err, tc.want) {
@@ -504,11 +502,11 @@ func TestA401ExchangesOnceAndSendsTheRequestAgain(t *testing.T) {
 				t.Errorf("%s, %s: err = %v", name, line, err)
 			}
 
-			if got, want := s.lines(), []string{lookupLine, tokenLine, line, tokenLine, line}; !slices.Equal(got, want) {
+			if got, want := s.lines(), []string{lookupLine, tokenLine, line, lookupLine, tokenLine, line}; !slices.Equal(got, want) {
 				t.Fatalf("%s, %s: requests = %q, want %q", name, line, got, want)
 			}
 
-			first, second := s.requests[2], s.requests[4]
+			first, second := s.requests[2], s.requests[5]
 			if first.jwt != secretToken+"1" || second.jwt != secretToken+"2" || first.body != second.body {
 				t.Errorf("%s, %s: sent %+v, then %+v", name, line, first, second)
 			}
@@ -518,7 +516,7 @@ func TestA401ExchangesOnceAndSendsTheRequestAgain(t *testing.T) {
 			}
 
 			// The App's JWT authenticates each request of an exchange, also while a token is held.
-			for _, n := range []int{0, 1, 3} {
+			for _, n := range []int{0, 1, 3, 4} {
 				claimsOf(t, &key.PublicKey, s.requests[n].jwt)
 			}
 		}
