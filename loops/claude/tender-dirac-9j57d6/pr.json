@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The scenario needs a caller of rest.List or rest.ListWrapped, and only tests call them; the exported reads never read a Link header.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:53-56",
@@ -58,9 +59,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The false PageLimitError comes only from paginate, which only tests reach; QueryPages returns nil when HasNextPage is false, on the last allowed page too.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:53-56",
@@ -111,9 +113,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-input",
+      "check_reason": "No caller, example or document passes untrusted free text as a strictly coerced variable; the wait is bounded and GitHub's message is kept.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/graphql.go:23-36",
@@ -163,9 +166,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and neither follows from the other; the harm is neither security nor data.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/graphql.go:185-191",
@@ -238,13 +242,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "9aff5235190288988a605223db8dcad55a8deb0c",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-28T06:00:13Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "acbd8417660855638c905aa7feac1567649d59f0",
   "phase": "pr",
   "steps": [
@@ -261,6 +259,22 @@
       "pass": 1,
       "recorded": "2026-12-28T06:00:11Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "4ede4b800f21",
+        "c11e8a6d6d56",
+        "ca89b7bf4cdb",
+        "f8029fd98b1c"
+      ],
+      "head_after": "9aff5235190288988a605223db8dcad55a8deb0c",
+      "head_before": "9aff5235190288988a605223db8dcad55a8deb0c",
+      "pass": 1,
+      "recorded": "2026-12-28T06:01:05Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
