@@ -28,7 +28,12 @@ const (
 	// rate-limit ceiling. A call that waits past it can meet a 401, which exchanges once more.
 	renewalMargin = 5 * time.Minute
 	// exchangeTimeout bounds one exchange, all its requests and what is sent again of them.
+	// renewalTimeout bounds one that begins in the last renewalMargin of the last token.
 	exchangeTimeout = 2 * time.Minute
+	// renewalTimeout bounds an exchange that begins while the last token is due for renewal and
+	// unexpired, since every request waits for it though that token still serves. An exchange that a 401
+	// forces in that time has the same bound.
+	renewalTimeout = 10 * time.Second
 	// failureKept is how long a failed renewal other than a rate-limited one is not repeated, at most
 	// until the token held expires.
 	failureKept = 30 * time.Second
@@ -150,8 +155,11 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 // A request that needs a new token waits for one exchange, shared by every request waiting and not
 // ended by the context of any. When the exchange fails, the request is sent with the token held while
 // that is unexpired. With none, the request fails with ErrNotInstalled or an error of package github,
-// or with a *httpclient.TokenEndpointError when the exchange took two minutes. The error for a
+// or with a *httpclient.TokenEndpointError when the exchange ran out of time. The error for a
 // repository without the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
+//
+// An exchange has two minutes, but ten seconds when it begins in the last five minutes of the last
+// token, also when a 401 forces it.
 //
 // An exchange that fails in the last five minutes of the last token is not repeated at once: a
 // rate-limited one not before its RetryAt, any other not for 30 seconds, and neither past the expiry of
@@ -197,9 +205,20 @@ func (s *tokenSource) Token(ctx context.Context) (httpclient.Token, error) {
 		return httpclient.Token{}, err
 	}
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	if s.renews() {
+		stop := s.installation.app.clock.AfterFunc(renewalTimeout, func() {
+			cancel(fmt.Errorf("github: the renewal exceeded its timeout of %v: %w", renewalTimeout, context.DeadlineExceeded))
+		})
+		defer stop()
+	}
+
 	token, err := s.installation.exchange(withoutAttributes{ctx})
-	// Only the refresh timeout ends ctx, and httpclient then drops a token too. The exchange can report
-	// that as context.Canceled, which a later caller would take for the end of its own context.
+	// Only renewalTimeout and the refresh timeout end ctx, and httpclient drops a token after the latter.
+	// The exchange can report the end as context.Canceled, which a later caller would take for the end of
+	// its own context.
 	if _, limited := errors.AsType[*github.RateLimitError](err); ctx.Err() != nil && !limited {
 		err = &httpclient.TokenEndpointError{Err: context.Cause(ctx)}
 	}
@@ -231,6 +250,16 @@ func (s *tokenSource) kept() error {
 	}
 
 	return nil
+}
+
+// renews reports whether the last token is due for renewal and unexpired.
+func (s *tokenSource) renews() bool {
+	now := s.installation.app.clock.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return !now.Before(s.expiry.Add(-renewalMargin)) && now.Before(s.expiry)
 }
 
 // keep has err stand for the exchanges until GitHub's rate limit ends, or for failureKept, but not past

@@ -696,7 +696,7 @@ func TestAFailedRenewalIsNotRepeatedAtOnceWhileATokenIsHeld(t *testing.T) {
 					t.Fatalf("%s: %v", name, err)
 				}
 			case <-arrived:
-				clk.Advance(2 * time.Minute)
+				clk.Advance(renewalTimeout)
 
 				if err := <-result; err != nil {
 					t.Fatalf("%s: %v", name, err)
@@ -768,6 +768,116 @@ func TestAnExchangeThatTimesOutIsATokenEndpointError(t *testing.T) {
 
 	if got, want := s.lines(), []string{lookupLine, lookupLine}; !slices.Equal(got, want) {
 		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+// roundTripper is an http.RoundTripper that is a function.
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestAnExchangeHasLessTimeWhileTheLastTokenIsDueForRenewal(t *testing.T) {
+	const renewed, expired = 55 * time.Minute, time.Hour
+
+	for name, tc := range map[string]struct {
+		// at is the age of the last token when the call starts, negative for no token.
+		at time.Duration
+		// rejected has the API answer the last token with a 401, once took has passed.
+		rejected bool
+		took     time.Duration
+		bound    time.Duration
+		// sent reports whether the call is sent with the last token after the exchange.
+		sent bool
+	}{
+		"no token":                         {at: -1, bound: 2 * time.Minute},
+		"a 401 just before the renewal":    {at: renewed - time.Nanosecond, rejected: true, bound: 2 * time.Minute},
+		"a 401 when the renewal is due":    {at: renewed - time.Nanosecond, rejected: true, took: time.Nanosecond, bound: 10 * time.Second},
+		"a renewal that is just due":       {at: renewed, bound: 10 * time.Second, sent: true},
+		"a renewal just before the expiry": {at: expired - time.Nanosecond, bound: 10 * time.Second},
+		"a token that has just expired":    {at: expired, bound: 2 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var hanging, rejecting atomic.Bool
+
+			clk := clocktest.New(start())
+			s := newAPI(t, map[string]http.HandlerFunc{
+				lookupLine: answer(200, `{"id":7}`),
+				tokenLine:  issue(clk),
+				readLine: func(w http.ResponseWriter, r *http.Request) {
+					if rejecting.Load() {
+						clk.Advance(tc.took)
+						answer(401, "")(w, r)
+
+						return
+					}
+
+					answer(200, "{}")(w, r)
+				},
+			})
+
+			// An Advance that reaches the bound ends the context of the hanging request before it returns.
+			exchanges := make(chan context.Context, 1)
+			transport := roundTripper(func(req *http.Request) (*http.Response, error) {
+				if !hanging.Load() {
+					return http.DefaultTransport.RoundTrip(req)
+				}
+
+				exchanges <- req.Context()
+
+				<-req.Context().Done()
+
+				return nil, req.Context().Err()
+			})
+			c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk),
+				github.WithTimeout(time.Hour), github.WithHTTPClient(&http.Client{Transport: transport}))))
+
+			if tc.at >= 0 {
+				if err := read(t.Context(), c); err != nil {
+					t.Fatal(err)
+				}
+
+				clk.Advance(tc.at)
+			}
+
+			hanging.Store(true)
+			rejecting.Store(tc.rejected)
+
+			result := make(chan error, 1)
+
+			go func() { result <- read(t.Context(), c) }()
+
+			exchange := <-exchanges
+
+			clk.Advance(tc.bound - time.Nanosecond)
+
+			if exchange.Err() != nil {
+				t.Fatalf("the exchange ended before %v", tc.bound)
+			}
+
+			clk.Advance(time.Nanosecond)
+
+			if exchange.Err() == nil {
+				t.Fatalf("the exchange goes on after %v", tc.bound)
+			}
+
+			err := <-result
+			if tc.sent {
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if got := s.requests[len(s.requests)-1]; got.line != readLine || got.jwt != secretToken+"1" {
+					t.Errorf("sent %+v, want the call with the last token", got)
+				}
+
+				return
+			}
+
+			if !isA[*httpclient.TokenEndpointError](err) || !errors.Is(err, context.DeadlineExceeded) ||
+				errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v", err)
+			}
+		})
 	}
 }
 

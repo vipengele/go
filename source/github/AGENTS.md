@@ -36,4 +36,6 @@ golangci-lint run
 - `app`'s token source keeps the error of an exchange that fails in the last five minutes of the last
   token, until the rate limit ends or for 30 seconds, never past the token's expiry: `httpclient.OAuth2`
   keeps none, and would exchange again, and wait for it, at every call. No other error is kept.
+- An exchange that begins in those five minutes, one that a 401 forces included, is bounded at ten
+  seconds, since every call waits for it though the token held still works. Any other has two minutes.
 - `.toleo.yaml` excludes the project from releases, so no tag is cut for it.
