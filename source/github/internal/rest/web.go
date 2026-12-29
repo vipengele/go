@@ -77,6 +77,9 @@ func (c *Client) Page(ctx context.Context, path string) (*http.Response, error) 
 		return nil, fmt.Errorf("github: GET %s: %w", path, err)
 	}
 
+	// A RoundTripper may leave Request unset, and a relative Location is resolved against it.
+	resp.Request = req
+
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
 	_ = resp.Body.Close()
 

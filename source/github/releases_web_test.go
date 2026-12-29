@@ -250,6 +250,34 @@ func (r *recording) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusFound, Header: header, Body: http.NoBody, Request: req}, nil
 }
 
+// requestless answers every request with a redirect to location, in a response that names no request.
+type requestless struct{ location string }
+
+func (r requestless) RoundTrip(*http.Request) (*http.Response, error) {
+	header := http.Header{"Location": {r.location}}
+
+	return &http.Response{StatusCode: http.StatusFound, Header: header, Body: http.NoBody}, nil
+}
+
+func TestLatestReleaseTagNeedsNoRequestOnTheResponse(t *testing.T) {
+	const want = "https://github.com/o/r/releases/tag/v1.0.0"
+
+	for name, location := range map[string]string{"an absolute Location": want, "a relative Location": "tag/v1.0.0"} {
+		t.Run(name, func(t *testing.T) {
+			client, err := github.NewReadClient("tool", "",
+				github.WithHTTPClient(&http.Client{Transport: requestless{location}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tag, pageURL, err := client.LatestReleaseTag(t.Context(), "o", "r")
+			if tag != "v1.0.0" || pageURL != want || err != nil {
+				t.Errorf("LatestReleaseTag() = %q, %q, %v, want %q, %q", tag, pageURL, err, "v1.0.0", want)
+			}
+		})
+	}
+}
+
 func TestAnotherAPIURLWithoutAWebURLSendsNoWebRequest(t *testing.T) {
 	transport := &recording{}
 
