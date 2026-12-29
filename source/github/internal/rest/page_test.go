@@ -2,6 +2,8 @@ package rest
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -227,6 +229,38 @@ func TestListWrappedWith(t *testing.T) {
 
 			if !reflect.DeepEqual(items, tt.items) || state != tt.state || message != tt.err {
 				t.Errorf("items = %#v, state = %q, err = %v", items, state, err)
+			}
+		})
+	}
+}
+
+func TestListWrappedTotalPastPageLimit(t *testing.T) {
+	const next = `<u>; rel="next"`
+
+	for name, tt := range map[string]struct {
+		opts     ListOptions
+		total    int
+		requests int
+	}{
+		"one item past the limit":       {ListOptions{PageSize: 2, MaxPages: 2}, 5, 1},
+		"one item past the default":     {ListOptions{}, 4001, 1},
+		"the largest total":             {ListOptions{PageSize: 2, MaxPages: 2}, math.MaxInt, 1},
+		"a total that fills the limit":  {ListOptions{PageSize: 1, MaxPages: 2}, 2, 2},
+		"a limit whose product is huge": {ListOptions{PageSize: 2, MaxPages: math.MaxInt}, 2, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"total_count":%d,"runs":[1]}`, tt.total)
+			s := newServer(t, answer(200, body, "Link", next), answer(200, body, "Link", `<u>; rel="prev"`))
+
+			_, err := ListWrapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs", tt.opts)
+
+			var limit *PageLimitError
+			if errors.As(err, &limit) != (tt.requests == 1) {
+				t.Errorf("err = %v", err)
+			}
+
+			if got := len(s.received()); got != tt.requests {
+				t.Errorf("server got %d requests, want %d", got, tt.requests)
 			}
 		})
 	}

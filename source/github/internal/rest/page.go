@@ -79,9 +79,15 @@ func ListWrapped[T any](ctx context.Context, c *Client, r Request, key string, o
 
 // ListWrappedWith is ListWrapped for an answer that also holds a string under field, which describes
 // the whole list, and returns it. It fails with an *IncompleteListError when a page holds another
-// string than the first. An empty field reads none and returns "".
+// string than the first. An empty field reads none and returns "". It fails with a *PageLimitError on
+// the first page when the total_count of that page needs more than MaxPages pages.
 func ListWrappedWith[T any](ctx context.Context, c *Client, r Request, key, field string, opts ListOptions) ([]T, string, error) {
 	path := requestPath(c.apiURL, r.Path)
+
+	opts, err := opts.withDefaults()
+	if err != nil {
+		return nil, "", err
+	}
 
 	var total *int
 
@@ -97,6 +103,11 @@ func ListWrappedWith[T any](ctx context.Context, c *Client, r Request, key, fiel
 
 		if total == nil {
 			total = &count
+
+			// Division, since MaxPages*PageSize can overflow.
+			if count > 0 && (count-1)/opts.PageSize >= opts.MaxPages {
+				return nil, &PageLimitError{Path: path, PageSize: opts.PageSize, MaxPages: opts.MaxPages}
+			}
 		}
 
 		if count != *total {
