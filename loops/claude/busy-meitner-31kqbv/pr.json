@@ -333,16 +333,111 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/issues.go:104-121",
+        "source/github/issues_test.go:105",
+        "source/github/issues_test.go:148"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " An application calls the public method as Issues(ctx, owner, repo, \"open\", []string{label}, opts) with label taken from an unset setting, so it is \"\". The comma check passes and len(labels) > 0, so query.Set(\"labels\", \"\") sends `?labels=&state=open`. GitHub treats a blank labels parameter as no filter and returns every open issue and pull request with a nil error. The application then acts on all of them instead of the labelled ones. The step I could not confirm is GitHub's handling of the blank parameter. I found no in-tree caller; the entry point is the exported API.\n\nRefuse an empty label in the same loop that refuses a comma, before anything is sent, and add it to TestALabelWithACommaIsRefusedBeforeAnythingIsSent.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 7f652442f67d -->\n",
+        "fingerprint": "7f652442f67d",
+        "issue": "**AMBER \u2014 correctness**\n\nIssues documents that an issue is listed only when it has every one of labels, and it refuses a label containing a comma because the filter cannot name it. An empty label is equally impossible to name but is let through. It is sent as an empty `labels=` parameter, or as an empty element of the joined list, which filters nothing. The caller silently gets a wider list than it asked for.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+        "roots": [
+          5081712341
+        ],
+        "severity": "AMBER",
+        "start_line": 119
+      },
+      "fingerprint": "7f652442f67d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 119,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The only calls to Issues are its tests; none passes or documents an empty label, and no untrusted party supplies it.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "Nothing supplies an empty label",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/page.go:334-336",
+        "source/github/internal/rest/cache.go:73-77",
+        "source/github/options.go:36-44",
+        "source/github/internal/rest/page_test.go:30"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " An application builds a client with WithAPIURL pointing at an Enterprise Server or internal gateway that does not forward the Link header, or with a WithHTTPClient Transport that drops it. It calls Reviews, ReviewComments, IssueComments, Issues, Labels, CommitStatuses or PullRequestFiles on something with 250 entries. Page 1 arrives with 100 items and no Link, hasNext(nil) is false, and the call returns 100 items with a nil error. The other 150 are silently missing, for example a blocking review on page 2. The base code went on to page 2 because the page was full. I found no in-tree caller that uses such a gateway, and api.github.com itself sends Link, hence the low confidence.\n\nWhen a page is full and carries no Link header at all, read one more page, or confirm the end with a probe that does not count against MaxPages. Keep ending the list on a page whose Link is present and names no next page. If the current rule is intended, state in the WithAPIURL and ListOptions docs that a missing Link header reads as the end of the list.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 61ba8005252a -->\n",
+        "fingerprint": "61ba8005252a",
+        "issue": "**AMBER \u2014 correctness**\n\npaginate ends a list on any page without a rel=next link, even a full one. For a plain-array list there is no total_count to cross-check. An answer whose Link header was lost therefore returns only its first page as if it were the whole list, with no error. This breaks the documented contract that every page is read or the call fails. At the origin base, a full page with no Link header at all made the pager ask for the next page.\n\n",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/page.go",
+        "reviewed_head": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+        "roots": [
+          5081712452
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "61ba8005252a",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No code or documented setup removes the Link header; WithAPIURL names an Enterprise Server, and no project imports the module.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/github/internal/rest/page.go",
+      "reachable_by": null,
+      "reason": "Nothing as shipped drops the Link header",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
-    "pass": 3,
-    "review_base": "3531a82fc653736d8d2a371ab45f2faedb1432b2",
-    "started": "2026-12-29T04:01:24Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -377,6 +472,20 @@
       "head_before": "3531a82fc653736d8d2a371ab45f2faedb1432b2",
       "pass": 2,
       "recorded": "2026-12-29T03:57:49Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "61ba8005252a",
+        "7f652442f67d"
+      ],
+      "head_after": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+      "head_before": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+      "pass": 3,
+      "recorded": "2026-12-29T04:02:06Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
