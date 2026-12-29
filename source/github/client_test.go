@@ -143,8 +143,9 @@ func TestOnlyAClientHasTheWrites(t *testing.T) {
 		"ReleaseByTag", "ReleasePages", "Releases", "ReviewComments", "ReviewThreads", "Reviews", "SubIssues",
 		"Viewer", "WorkflowRun", "WorkflowRuns",
 	}, []string{
-		"CreateFileComment", "CreateIssueComment", "CreateReview", "DeleteReviewComment", "ReplyToReviewComment",
-		"UpdateIssueComment",
+		"AddLabels", "CreateCommitStatus", "CreateFileComment", "CreateIssueComment", "CreateLabel", "CreateReview",
+		"DeleteLabel", "DeleteReviewComment", "DispatchWorkflow", "RemoveLabel", "ReplyToReviewComment",
+		"UpdateIssueComment", "UpdateLabel",
 	}
 
 	if got := methodNames(&ReadClient{}); !slices.Equal(got, reading) {
