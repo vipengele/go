@@ -8,8 +8,8 @@ import (
 )
 
 // LatestReleaseTag returns the tag of the latest release of owner/repo and the URL of its page, read
-// from the redirect of the web page releases/latest below the URL of WithWebURL. It does not use the
-// API and so spends none of its rate limit quota. Neither the client's credential nor the Jar of a
+// from the redirect of the web page releases/latest below the URL of WithWebURL. The page URL is on
+// the origin of that URL. It does not use the API and so spends none of its rate limit quota. Neither the client's credential nor the Jar of a
 // client of WithHTTPClient is used, so the page of a private repository names no release. The
 // Transport of that client must add no credential. The request is sent once and not cached. A client
 // with a WithAPIURL other than the default and no WithWebURL gets an error, and nothing is sent.
@@ -42,7 +42,10 @@ func (r reads) LatestReleaseTag(ctx context.Context, owner, repo string) (tag, p
 		return "", "", unexpected
 	}
 
-	return tag, location.String(), nil
+	// Only the path of the Location is matched, so its origin is not the one the page is on.
+	page := &url.URL{Scheme: resp.Request.URL.Scheme, Host: resp.Request.URL.Host, Path: location.Path, RawPath: location.RawPath}
+
+	return tag, page.String(), nil
 }
 
 // tagOfRedirect returns the tag an answer of status to the page requested names, or "" when it names

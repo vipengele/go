@@ -128,6 +128,18 @@ func TestLatestReleaseTagReadsTheRedirect(t *testing.T) {
 	}
 }
 
+func TestLatestReleaseTagReturnsAPageOnTheWebOrigin(t *testing.T) {
+	clients, server := tagClients(t, redirecting(http.StatusFound, "ftp://u:p@other.example/o/r/releases/tag/source%2Fv1?q=1#f"))
+
+	for kind, client := range clients {
+		tag, pageURL, err := client.LatestReleaseTag(t.Context(), "o", "r")
+
+		if want := server + "/o/r/releases/tag/source%2Fv1"; err != nil || tag != "source/v1" || pageURL != want {
+			t.Errorf("%s: = %q, %q, %v, want %q, %q", kind, tag, pageURL, err, "source/v1", want)
+		}
+	}
+}
+
 func TestLatestReleaseTagSendsOneEscapedGET(t *testing.T) {
 	var requests []string
 
