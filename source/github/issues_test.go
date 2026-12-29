@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -160,6 +161,24 @@ const commentAnswer = `{
 	"issue_url": "https://api.github.com/repos/o/r/issues/7",
 	"created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-03T03:04:05Z"
 }`
+
+func TestAnIssueOrACommentOfAnotherShapeIsAnErrorAndSetsNothing(t *testing.T) {
+	issue := Issue{Number: 1}
+	err := json.Unmarshal([]byte(`{"number": 2, "repository_url": 3}`), &issue)
+
+	var mismatch *json.UnmarshalTypeError
+	if !errors.As(err, &mismatch) || !reflect.DeepEqual(issue, Issue{Number: 1}) {
+		t.Errorf("Unmarshal() = %v with %+v, want a type error and an untouched issue", err, issue)
+	}
+
+	comment := IssueComment{ID: 1}
+	err = json.Unmarshal([]byte(`{"id": 2, "issue_url": 3}`), &comment)
+
+	mismatch = nil
+	if !errors.As(err, &mismatch) || comment != (IssueComment{ID: 1}) {
+		t.Errorf("Unmarshal() = %v with %+v, want a type error and an untouched comment", err, comment)
+	}
+}
 
 func wantedComment() IssueComment {
 	return IssueComment{

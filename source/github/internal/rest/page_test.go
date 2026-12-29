@@ -135,6 +135,25 @@ func TestListCursor(t *testing.T) {
 	}
 }
 
+func TestListFollowsANextLinkThatDoesNotParseByPage(t *testing.T) {
+	s := newServer(t, answer(200, `[1]`, "Link", `<:?after=abc>; rel="next"`), answer(200, `[2]`))
+
+	items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, ListOptions{})
+	if err != nil || !slices.Equal(items, []int{1, 2}) {
+		t.Fatalf("items = %v, err = %v", items, err)
+	}
+
+	var uris []string
+	for _, r := range s.received() {
+		uris = append(uris, r.uri)
+	}
+
+	want := []string{"/x?page=1&per_page=100", "/x?page=2&per_page=100"}
+	if !slices.Equal(uris, want) {
+		t.Errorf("requests = %q, want %q", uris, want)
+	}
+}
+
 func TestListRefusesOptions(t *testing.T) {
 	for name, opts := range map[string]ListOptions{
 		"a negative page size":  {PageSize: -1},
@@ -147,6 +166,11 @@ func TestListRefusesOptions(t *testing.T) {
 			items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, opts)
 			if err == nil || items != nil || len(s.received()) != 0 {
 				t.Errorf("items = %v, err = %v after %d requests", items, err, len(s.received()))
+			}
+
+			wrapped, err := ListWrapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs", opts)
+			if err == nil || wrapped != nil || len(s.received()) != 0 {
+				t.Errorf("wrapped items = %v, err = %v after %d requests", wrapped, err, len(s.received()))
 			}
 		})
 	}
@@ -325,6 +349,29 @@ func TestListCappedStopsAtItsLimit(t *testing.T) {
 	}
 }
 
+func TestListWrappedCappedByItsItems(t *testing.T) {
+	for name, tt := range map[string]struct {
+		total int
+		items []int
+		err   error
+	}{
+		"a total below the limit": {2, []int{1, 2}, nil},
+		"a total at the limit":    {3, nil, &IncompleteListError{Path: "/x", Limit: 3}},
+		// The total also needs more pages than MaxPages allows.
+		"a total past the page limit": {5000, nil, &IncompleteListError{Path: "/x", Limit: 3}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, answer(200, fmt.Sprintf(`{"total_count":%d,"runs":[1,2]}`, tt.total)))
+
+			items, err := ListWrappedCapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs",
+				Cap{Limit: 3}, ListOptions{})
+			if !reflect.DeepEqual(items, tt.items) || !reflect.DeepEqual(err, tt.err) {
+				t.Errorf("items = %#v, err = %v, want %#v, %v", items, err, tt.items, tt.err)
+			}
+		})
+	}
+}
+
 func TestListWrappedCappedByAnotherList(t *testing.T) {
 	whole := answer(200, `{"total_count":1,"runs":[1]}`)
 	short := answer(200, `{"total_count":2,"runs":[1]}`)
@@ -409,9 +456,16 @@ func TestDecodeTotalFailsWithZero(t *testing.T) {
 }
 
 func TestDecodeStringFailsEmpty(t *testing.T) {
-	value, err := decodeString([]byte(`{}`), "state")
-	if value != "" || err == nil {
-		t.Errorf("value = %q, err = %v, want an empty string and an error", value, err)
+	for name, body := range map[string]string{
+		"a body that is no object": `[]`,
+		"no field":                 `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			value, err := decodeString([]byte(body), "state")
+			if value != "" || err == nil {
+				t.Errorf("value = %q, err = %v, want an empty string and an error", value, err)
+			}
+		})
 	}
 }
 

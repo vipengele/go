@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -44,6 +45,16 @@ func TestCheckRuns(t *testing.T) {
 	}
 	if got := requests(); !slices.Equal(got, wantRequests) {
 		t.Errorf("requests = %q, want %q", got, wantRequests)
+	}
+}
+
+func TestACheckRunOfAnotherShapeIsAnErrorAndSetsNothing(t *testing.T) {
+	got := CheckRun{Name: "kept"}
+	err := json.Unmarshal([]byte(`{"name": "build", "app": "github-actions"}`), &got)
+
+	var mismatch *json.UnmarshalTypeError
+	if !errors.As(err, &mismatch) || got != (CheckRun{Name: "kept"}) {
+		t.Errorf("Unmarshal() = %v with %+v, want a type error and an untouched run", err, got)
 	}
 }
 
