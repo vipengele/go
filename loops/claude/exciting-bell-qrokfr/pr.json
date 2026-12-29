@@ -707,16 +707,182 @@
       "path": "source/github/internal/rest/download.go",
       "reason": "it changes behaviour",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/download.go:39-47",
+        "source/github/internal/rest/download.go:58-62",
+        "source/github/internal/rest/web.go:52-56",
+        "source/github/options.go:52-54",
+        "source/github/example_test.go:206-228",
+        "source/github/example_test.go:176-185",
+        ".toleo.yaml:6-7",
+        "README.md:28"
+      ],
+      "finding": {
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An application passes `WithHTTPClient(&http.Client{Transport: t})`, where t is an oauth2-style RoundTripper that sets Authorization on every request. With only the API calls, that header stayed on the API origin, because redirects off it are refused. The application then calls `Download(ctx, asset.DownloadURL, ...)`. net/http calls t.RoundTrip for the first request and again for each redirect hop. `checkDownloadRedirect` strips headers before the Transport runs, so t adds the token back. The token reaches github.com and then whatever host the Location names, with no error and no log record. `LatestReleaseTag` sends it to the web host the same way. No non-test caller of either function exists in the tree. The trigger is the documented public API.",
+        "fingerprint": "dad3f74d351d",
+        "issue": "This edit loosens the redirect rule in the threat model, so the owner should confirm it. Before, `github` refused every redirect off the origin of the request, including with a caller's own http.Client. Now `Download` follows redirects to any host. Downloads and web pages also go to non-API hosts through the Transport of a `WithHTTPClient` client. The only thing keeping a credential on the API origin there is a sentence saying the Transport 'must add no credential'. Nothing in code enforces or detects a breach: `newDownloadEngine` and `newPageEngine` clear Jar and CheckRedirect and keep Transport. If the contract is broken, the token goes silently to the web host and every redirect target. The person who sets the Transport is the importing application, which already holds the token (`source/github/options.go:54`), so this is not RED. The question for the owner is whether an unenforced contract is acceptable for both new host classes.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "249a98c65999e700849c5645492ac9758784be0b",
+        "roots": [
+          5081813004
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "dad3f74d351d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Nothing triggers it in the code as it ships. I searched every .go, .md and go.mod file for WithHTTPClient, Download, LatestReleaseTag and imports of go.vipengele.org/github. No go.mod requires the module, and only its own tests and examples import it. The project is excluded from releases, so it has no version to go get. The Download and LatestReleaseTag examples pass no WithHTTPClient, and no document shows or recommends a credential-adding Transport with this client. A caller would have to go against the option's stated contract.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The mechanism is as described: newDownloadEngine and newPageEngine keep the caller's Transport, and checkDownloadRedirect runs above it. But the scenario needs an application that passes WithHTTPClient a Transport that adds a credential. Nothing in the tree does that, and the option's documentation rules it out and names Credential as the way to authenticate. Without such a Transport no credential is sent: the download and page chains hold no credential Filter and drop the Jar. This dismissal does not rest on docs/THREAT_MODEL.md, which the change edits. Whether the owner is content with the loosened rule is still theirs to say on the thread.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-error",
+      "commit": "6015802fdef3affd0df8574e938fd42ebe556e84",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/download.go:287-289",
+        "source/update/errors.go:460-476",
+        "source/update/updatecmd/updatecmd.go:272-274",
+        "docs/THREAT_MODEL.md:68",
+        "docs/THREAT_MODEL.md:77-83"
+      ],
+      "finding": {
+        "category": "security:secret-in-error",
+        "failure_scenario": "A tool built on `update` downloads a release archive. github.com answers 302 to a signed asset URL, and the connection to the asset host is refused, reset or times out before the headers. `r.HTTPClient.Do(req)` at source/update/download.go:287 returns a `*url.Error` whose URL is the redirected one, query included. `classifyError` (source/update/errors.go:460-476) returns it unchanged, or wraps it whole in a `*TimeoutError`. Printing or logging that error writes the signed query, which the new text forbids.",
+        "fingerprint": "90da256882ac",
+        "issue": "The new rule makes the signed URL a download is redirected to a secret that no library may name in a log or an error. It is written for every library, but only `github` was made to follow it. `update` also downloads GitHub release assets, follows the same redirect, and returns net/http's error unchanged. That `*url.Error` quotes the redirected URL with its signed query. The threat model therefore states a protection the tree does not provide, and a tool that prints or logs an update error exposes the signed URL.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "249a98c65999e700849c5645492ac9758784be0b",
+        "roots": [
+          5081813013
+        ],
+        "severity": "AMBER",
+        "start_line": 79
+      },
+      "fingerprint": "90da256882ac",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "source/update/download.go",
+        "source/update/errors.go",
+        "source/update/download_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "95ec169e2535dc34232749122ba758cdc176ffed",
+        "fingerprints": [
+          "3c2aa12a8d2b",
+          "13e4f41a4758"
+        ]
+      },
+      "line": 79,
+      "loses": "The user of a tool built on update: the signed asset URL, a credential for the file while it is valid, lands in the tool's error output or logs. A maintainer who relies on the threat model also believes that no library does this.",
+      "needs": [
+        {
+          "condition": "The request fails after github.com has answered with the redirect: the asset host refuses, resets or times out before its headers",
+          "line": "source/update/download.go:288"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/update/download.go:287",
+      "reason": "The scenario follows from the code. update downloads the archive with HTTPClient.Do and follows redirects. When the send to the redirect target fails, net/http returns a *url.Error that names the last URL requested, query included. classifyError returns that error unchanged or puts it whole in a TimeoutError, and updatecmd returns the error of Apply to the tool. The edited threat model makes the signed URL a download is redirected to a secret for every library, but only github's Download withholds it, so the document states a protection update does not give.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: the change is to the threat model alone; the leak is recorded in vipengele/go#881",
+      "tracked": null
+    },
+    {
+      "category": "correctness:documented-contract",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "6b16e88a7c6b",
+      "fix_files": [],
+      "line": 36,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/github/download.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "performance:missing-deadline",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "1a18d6d5173a",
+      "fix_files": [],
+      "line": 46,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/github/internal/rest/download.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness:error-reporting",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "fb43d10b6fa9",
+      "fix_files": [],
+      "line": 282,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/github/internal/rest/download.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "249a98c65999e700849c5645492ac9758784be0b",
-    "pass": 3,
-    "review_base": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
-    "started": "2026-12-29T04:17:20Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -765,6 +931,22 @@
       ],
       "pass": 2,
       "recorded": "2026-12-29T04:13:36Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "6015802fdef3affd0df8574e938fd42ebe556e84"
+      ],
+      "fingerprints": [
+        "90da256882ac",
+        "dad3f74d351d"
+      ],
+      "head_after": "6015802fdef3affd0df8574e938fd42ebe556e84",
+      "head_before": "249a98c65999e700849c5645492ac9758784be0b",
+      "pass": 3,
+      "recorded": "2026-12-29T04:18:26Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
