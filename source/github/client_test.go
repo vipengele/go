@@ -138,7 +138,8 @@ func TestATokenIsNeverWritten(t *testing.T) {
 // Each method is listed here as a read or a write, so that no write reaches a ReadClient unnoticed.
 func TestOnlyAClientHasTheWrites(t *testing.T) {
 	reading, writing := []string{
-		"PullRequest", "PullRequestFiles", "PullRequestStack", "Query", "QueryPages", "ReviewComments", "ReviewThreads", "Reviews",
+		"BlockedBy", "Issue", "IssueComment", "IssueComments", "IssueEvents", "Issues", "Labels", "ParentIssue", "PullRequest",
+		"PullRequestFiles", "PullRequestStack", "Query", "QueryPages", "ReviewComments", "ReviewThreads", "Reviews", "SubIssues",
 	}, []string{}
 
 	if got := methodNames(&ReadClient{}); !slices.Equal(got, reading) {
