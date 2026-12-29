@@ -94,11 +94,10 @@ func (w writes) RemoveLabel(ctx context.Context, owner, repo string, number int,
 	return err
 }
 
-// pathSegment escapes value, which what names, as one segment of a path. It refuses an empty value and
-// a dot segment, which escaping leaves as they are and a server or proxy can resolve to the path of
-// another endpoint.
+// pathSegment escapes value, which what names, as one segment of a path. It refuses an empty value,
+// which would name another endpoint; httpclient refuses a dot segment.
 func pathSegment(what, value string) (string, error) {
-	if value == "" || value == "." || value == ".." {
+	if value == "" {
 		return "", fmt.Errorf("github: the %s %q is not a segment of a path", what, value)
 	}
 

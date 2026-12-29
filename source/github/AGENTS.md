@@ -41,7 +41,7 @@ golangci-lint run
 - A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write, and a write also in
   the table of `TestAWriteIsSentAgainOnlyAfterARateLimit`.
 - A string the caller gives as one path segment of a write (a label name, a SHA, a workflow) goes
-  through `pathSegment`, which escapes it and refuses an empty or dot segment.
+  through `pathSegment`, which escapes it and refuses an empty one; `httpclient` refuses a dot segment.
 - A request that sets `HandlesNotModified` or `If-None-Match` bypasses the cache. A read that sends
   its own `Accept` must, since the cache keys an entry by URL alone.
 - A list ends on a page whose `Link` names no next one, whatever its size. Such a page is never cached:
