@@ -1,8 +1,15 @@
 package github
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+
+	"go.vipengele.org/commons/logging"
 )
 
 func TestCheckRuns(t *testing.T) {
@@ -30,7 +37,46 @@ func TestCheckRuns(t *testing.T) {
 		t.Errorf("CheckRuns() = %+v, want %+v", got, want)
 	}
 
-	wantRequest(t, requests, "GET /repos/o/r/commits/a%2Fb/check-runs?filter=latest&page=1&per_page=100")
+	wantRequests := []string{
+		"GET /repos/o/r/commits/a%2Fb/check-runs?filter=latest&page=1&per_page=100",
+		"GET /repos/o/r/commits/a%2Fb/check-suites?per_page=1",
+	}
+	if got := requests(); !slices.Equal(got, wantRequests) {
+		t.Errorf("requests = %q, want %q", got, wantRequests)
+	}
+}
+
+func TestCheckRunsThatMayBeCutAreAnError(t *testing.T) {
+	for suites, cut := range map[string]bool{
+		`{"total_count": 999}`:  false,
+		`{"total_count": 1000}`: true,
+		`{"total_count": null}`: true,
+		`{}`:                    true,
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/check-suites") {
+				_, _ = io.WriteString(w, suites)
+				return
+			}
+
+			_, _ = io.WriteString(w, `{"total_count": 1, "check_runs": [{"name": "build"}]}`)
+		}))
+		t.Cleanup(s.Close)
+
+		c, err := NewReadClient("tool", "", WithAPIURL(s.URL), WithLogger(logging.Discard()))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := c.CheckRuns(t.Context(), "o", "r", "abc", ListOptions{})
+		if cut && (err == nil || got != nil) {
+			t.Errorf("%s: CheckRuns() = %+v, %v, want an error and no runs", suites, got, err)
+		}
+
+		if !cut && (err != nil || len(got) != 1) {
+			t.Errorf("%s: CheckRuns() = %+v, %v, want the run", suites, got, err)
+		}
+	}
 }
 
 func TestCheckRunsPastThePageLimitAreAnError(t *testing.T) {
