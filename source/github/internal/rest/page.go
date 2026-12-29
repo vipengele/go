@@ -22,7 +22,8 @@ const (
 // ListOptions says how a list is read. A list call reads every page or fails. A list that changes
 // between two pages can miss or repeat an item; where GitHub gives a total_count, a number of items
 // that does not match it fails the call. A call refuses a field below zero, and a PageSize above
-// 100, before anything is sent.
+// 100, before anything is sent. A full last page without a Link header costs one more request, which
+// only decides whether the list has ended.
 type ListOptions struct {
 	// PageSize is how many items one request asks for. Zero means 100.
 	PageSize int
@@ -313,17 +314,27 @@ func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions
 	query.Set("per_page", strconv.Itoa(opts.PageSize))
 	r.Query = query
 
-	all := []T{}
-
-	for page := 1; page <= opts.MaxPages; page++ {
+	// readPage returns the items of a page and the values of its Link header.
+	readPage := func(page int) ([]T, []string, error) {
 		query.Set("page", strconv.Itoa(page))
 
 		resp, err := c.Read(ctx, r)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		items, err := decode(resp.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return items, resp.Header.Values("Link"), nil
+	}
+
+	all := []T{}
+
+	for page := 1; page <= opts.MaxPages; page++ {
+		items, links, err := readPage(page)
 		if err != nil {
 			return nil, err
 		}
@@ -331,9 +342,21 @@ func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions
 		all = append(all, items...)
 
 		// Without a Link header, only a page that is not full ends the list.
-		links := resp.Header.Values("Link")
 		if len(links) == 0 && len(items) < opts.PageSize || len(links) > 0 && !hasNext(links) {
 			return all, nil
+		}
+
+		// A full page without a Link header leaves open whether the list has ended. Past MaxPages, a
+		// further page is read only to decide that: none of its items are returned.
+		if len(links) == 0 && page == opts.MaxPages {
+			further, _, err := readPage(page + 1)
+			if err != nil {
+				return nil, err
+			}
+
+			if len(further) == 0 {
+				return all, nil
+			}
 		}
 	}
 

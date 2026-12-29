@@ -272,3 +272,25 @@ func TestCachedListIsReadPastAFullLastPage(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedListThatFillsThePageLimitIsReadAgain(t *testing.T) {
+	s := newServer(t,
+		answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
+		answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`),
+		answer(304, ""),
+		answer(304, ""),
+		answer(200, `[]`))
+	c := newClient(t, s.URL, WithCache(newMapCache()))
+
+	for range 2 {
+		got, err := List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"},
+			ListOptions{PageSize: 2, MaxPages: 2})
+		if err != nil || !slices.Equal(got, []int{1, 2, 3, 4}) {
+			t.Fatalf("list = %v, %v", got, err)
+		}
+	}
+
+	if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, `"b"`, ""}) {
+		t.Errorf("If-None-Match = %q", got)
+	}
+}

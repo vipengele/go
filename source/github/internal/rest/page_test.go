@@ -55,8 +55,15 @@ func TestList(t *testing.T) {
 			ListOptions{2, 2},
 			[]http.HandlerFunc{full},
 			nil,
-			2,
+			3,
 			&PageLimitError{Path: "/x", PageSize: 2, MaxPages: 2},
+		},
+		"a full page without a Link that ends the list at the page limit": {
+			ListOptions{2, 2},
+			[]http.HandlerFunc{full, full, answer(200, `[]`)},
+			[]int{1, 2, 1, 2},
+			3,
+			nil,
 		},
 		"the default page limit": {
 			ListOptions{},
@@ -78,6 +85,26 @@ func TestList(t *testing.T) {
 
 			if got := len(s.received()); got != tt.requests {
 				t.Errorf("server got %d requests, want %d", got, tt.requests)
+			}
+		})
+	}
+}
+
+func TestListFailsWithTheErrorOfThePagePastTheLimit(t *testing.T) {
+	for name, past := range map[string]struct {
+		answer http.HandlerFunc
+		err    string
+	}{
+		"a refused page": {answer(404, ""), "github: GET /x: status 404: Not Found"},
+		"a null page":    {answer(200, `null`), "github: list /x: the answer is null"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, answer(200, `[1,2]`), past.answer)
+
+			items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"},
+				ListOptions{PageSize: 2, MaxPages: 1})
+			if items != nil || err == nil || err.Error() != past.err {
+				t.Errorf("items = %v, err = %v, want %q", items, err, past.err)
 			}
 		})
 	}
@@ -231,6 +258,23 @@ func TestListWrappedWith(t *testing.T) {
 				t.Errorf("items = %#v, state = %q, err = %v", items, state, err)
 			}
 		})
+	}
+}
+
+func TestListWrappedEndsOnAFullPageAtThePageLimit(t *testing.T) {
+	s := newServer(t,
+		answer(200, `{"total_count":4,"runs":[1,2]}`),
+		answer(200, `{"total_count":4,"runs":[3,4]}`),
+		answer(200, `{"total_count":4,"runs":[]}`))
+
+	items, err := ListWrapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs",
+		ListOptions{PageSize: 2, MaxPages: 2})
+	if err != nil || !slices.Equal(items, []int{1, 2, 3, 4}) {
+		t.Errorf("items = %v, err = %v", items, err)
+	}
+
+	if got := len(s.received()); got != 3 {
+		t.Errorf("server got %d requests, want 3", got)
 	}
 }
 
