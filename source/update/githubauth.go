@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-// maxAPIRedirects is the most redirects the REST API client follows when the injected client sets
-// no CheckRedirect of its own: the limit [http.Client] applies by default.
-const maxAPIRedirects = 10
+// maxRedirects is the most redirects a request follows when the injected client sets no
+// CheckRedirect of its own: the limit [http.Client] applies by default.
+const maxRedirects = 10
 
-// errTooManyAPIRedirects stops the REST API client after maxAPIRedirects redirects.
-var errTooManyAPIRedirects = errors.New("stopped after 10 redirects")
+// errTooManyRedirects stops a request after maxRedirects redirects.
+var errTooManyRedirects = errors.New("stopped after 10 redirects")
 
 // CrossHostRedirectError reports a REST API response that redirected to a host other than the
 // API's own. The redirect is not followed, so the token never reaches that host.
@@ -73,18 +73,24 @@ func (s *GitHubSource) apiClient(ctx context.Context) (*http.Client, error) {
 			return &CrossHostRedirectError{URL: via[len(via)-1].URL.String(), Location: req.URL.String()}
 		}
 
-		if next != nil {
-			return next(req, via)
-		}
-
-		if len(via) >= maxAPIRedirects {
-			return errTooManyAPIRedirects
-		}
-
-		return nil
+		return askRedirectRule(next, req, via)
 	}
 
 	return &client, nil
+}
+
+// askRedirectRule returns what next, the injected client's CheckRedirect, decides on a redirect, or
+// applies the maxRedirects limit when next is nil.
+func askRedirectRule(next func(*http.Request, []*http.Request) error, req *http.Request, via []*http.Request) error {
+	if next != nil {
+		return next(req, via)
+	}
+
+	if len(via) >= maxRedirects {
+		return errTooManyRedirects
+	}
+
+	return nil
 }
 
 // token returns the result of Token, or "" when Token is nil.

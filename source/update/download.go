@@ -12,6 +12,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"go.vipengele.org/update/internal/minisign"
 )
@@ -76,9 +78,11 @@ func WithProgress(fn func(done, total int64)) DownloadOption {
 //
 // A response other than 200 OK is a [*StatusError], except a 404 when sel is Located, which is a
 // [*AssetNotFoundError] for sel's Tag and the requested asset's name: the URL was constructed,
-// and the asset is not there. An expired deadline is a [*TimeoutError], and a cancelled ctx an
+// and the asset is not there. The Body of the [*StatusError] is empty when the request was
+// redirected. An expired deadline is a [*TimeoutError], and a cancelled ctx an
 // error matching [context.Canceled]. The error of a failed request names the asset's URL and never
-// the one it was redirected to, whose query can be a credential.
+// the one it was redirected to, whose query can be a credential. A refusal by the HTTPClient's
+// CheckRedirect is found with [errors.As], and its text is cut at the first "?" or "#".
 func (c Config) Download(ctx context.Context, sel Selection, opts ...DownloadOption) (*Archive, error) {
 	r, err := c.resolve()
 	if err != nil {
@@ -287,7 +291,7 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 		return fmt.Errorf("update: GET %s: %w", asset.URL, err)
 	}
 
-	resp, err := r.HTTPClient.Do(req)
+	resp, err := r.downloadClient().Do(req)
 	if err != nil {
 		return classifyError(asset.URL, fmt.Errorf("update: GET %s: %w", asset.URL, withoutRedirectURL(err)))
 	}
@@ -295,43 +299,127 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 
 	switch {
 	case resp.StatusCode == http.StatusOK:
+		resp.Body = &assetBody{resp.Body}
+
 		return classifyError(asset.URL, read(resp))
 	case resp.StatusCode == http.StatusNotFound && sel.Located:
 		return &AssetNotFoundError{Tag: sel.Tag, Name: asset.Name}
+	case resp.StatusCode/100 == 3 || resp.Request == nil || resp.Request.Response != nil:
+		// A redirect left unfollowed can quote its target in its body, and the host a request is
+		// redirected to can quote the signed URL in its answer.
+		return newStatusError(asset.URL, resp.StatusCode, "")
 	default:
 		return statusError(asset.URL, resp)
 	}
 }
 
-// requestError stands in for an error of [http.Client.Do], whose text and chain can hold the signed
-// URL an asset request is redirected to. It matches with errors.Is what that error matches, and
-// unwraps to nothing, so that errors.As finds no [*url.Error]. The error is reached through a
-// function, which no formatting verb or reflecting logger looks into.
+// downloadClient returns the client the asset requests go through: a shallow copy of the resolved
+// HTTPClient whose CheckRedirect marks a refusal as a [*redirectRefusedError], which tells it from
+// an error that can quote the signed URL. The HTTPClient is never modified.
+func (r Config) downloadClient() *http.Client {
+	next := r.HTTPClient.CheckRedirect
+	client := *r.HTTPClient
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		err := askRedirectRule(next, req, via)
+		// http.Client compares with ==, so an error wrapping ErrUseLastResponse is a refusal.
+		if err == nil || err == http.ErrUseLastResponse { //nolint:errorlint // see above
+			return err
+		}
+
+		return &redirectRefusedError{err: err}
+	}
+
+	return &client
+}
+
+// redirectRefusedError is a refusal to follow a redirect, by the caller's CheckRedirect or by the
+// maxRedirects limit.
+type redirectRefusedError struct {
+	err error
+}
+
+func (e *redirectRefusedError) Error() string { return e.err.Error() }
+
+func (e *redirectRefusedError) Unwrap() error { return e.err }
+
+// assetBody is the body of an asset's response. An error reading it can quote the signed URL the
+// request was redirected to, so each but io.EOF goes through [withoutRedirectURL].
+type assetBody struct {
+	io.ReadCloser
+}
+
+func (b *assetBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == nil || err == io.EOF { //nolint:errorlint // a reader ends with io.EOF itself
+		return n, err
+	}
+
+	return n, withoutRedirectURL(err)
+}
+
+// requestError stands in for an error of [http.Client.Do] or of reading a response body, whose text
+// and chain can hold the signed URL an asset request is redirected to. It matches with errors.Is
+// what that error matches, and unwraps to nothing, so that errors.As finds no [*url.Error]: only the
+// refusal of a redirect is searched, through as, which is nil for any other error. The error is
+// reached through functions, which no formatting verb or reflecting logger looks into.
 type requestError struct {
 	text    string
 	timeout bool
 	is      func(target error) bool
+	as      func(target any) bool
 }
 
 func (e *requestError) Error() string { return e.text }
 
 func (e *requestError) Is(target error) bool { return e.is(target) }
 
+// As finds target in the refusal of a redirect. A [*url.Error] is never found, not even one the
+// refusal itself wraps.
+func (e *requestError) As(target any) bool {
+	if _, ok := target.(**url.Error); ok || e.as == nil {
+		return false
+	}
+
+	return e.as(target)
+}
+
 // Timeout and Temporary make a requestError a [net.Error], which [classifyError] asks for a timeout.
 func (e *requestError) Timeout() bool { return e.timeout }
 
 func (e *requestError) Temporary() bool { return e.timeout }
 
-// withoutRedirectURL returns the error to report for err, the failure of a request, with nothing of
-// a URL the request was redirected to in its text or its chain.
+// withoutRedirectURL returns the error to report for err, the failure of a request or of reading its
+// response, with no query or fragment of a URL the request was redirected to in its text or its chain.
 func withoutRedirectURL(err error) error {
+	var refused *redirectRefusedError
+
+	isRefusal := errors.As(err, &refused)
+	if isRefusal {
+		err = refused.err
+	}
+
 	var netErr net.Error
 
-	return &requestError{
-		text:    unquotingCause(err),
+	e := &requestError{
 		timeout: errors.As(err, &netErr) && netErr.Timeout(),
 		is:      func(target error) bool { return errors.Is(err, target) },
 	}
+
+	if !isRefusal {
+		e.text = unquotingCause(err)
+
+		return e
+	}
+
+	e.text = err.Error()
+	// A query or a fragment starts at the first of these characters, and the text after it is given up.
+	if i := strings.IndexAny(e.text, "?#"); i >= 0 {
+		e.text = e.text[:i]
+	}
+
+	e.as = func(target any) bool { return errors.As(err, target) }
+
+	return e
 }
 
 // unquotingCause returns a text for the cause of err that quotes nothing of a URL. Only the text of a

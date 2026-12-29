@@ -367,7 +367,7 @@ func TestGitHubSource_SameHostAPIRedirectsStopAfterTen(t *testing.T) {
 	g := newSplitGitHub(t, respond(http.StatusOK, ""), redirectTo(http.StatusFound, apiPath))
 
 	_, err := g.source(nil).Latest(context.Background(), Stable)
-	if !errors.Is(err, errTooManyAPIRedirects) {
+	if !errors.Is(err, errTooManyRedirects) {
 		t.Fatalf("err = %v, want it to stop after 10 redirects", err)
 	}
 	if n := g.apiCalls.Load(); n != 10 {

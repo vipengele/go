@@ -37,7 +37,8 @@ type StatusError struct {
 	URL string
 	// StatusCode is the HTTP status code of the response.
 	StatusCode int
-	// Body is the start of the response body, at most 1 KiB.
+	// Body is the start of the response body, at most 1 KiB. It is empty when [Config.Download] was
+	// redirected to the response, whose body can quote the signed URL that was requested.
 	Body string
 }
 
