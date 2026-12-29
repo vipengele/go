@@ -154,7 +154,7 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		maxResponseBytes: min(o.maxResponseBytes, math.MaxInt64-1),
 	}
 
-	retry, err := c.retryFilter(c.classify)
+	retry, err := c.retryFilter()
 	if err != nil {
 		return nil, fmt.Errorf("github: %w", err)
 	}
@@ -192,21 +192,19 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		return nil, fmt.Errorf("github: %w", err)
 	}
 
-	c.web, err = newWeb(userAgent, o, timeout)
-	if err != nil {
+	web, webErr := newWeb(userAgent, o, timeout)
+	downloads, downloadsErr := newDownloads(userAgent, o.httpClient, retry)
+
+	if err := errors.Join(webErr, downloadsErr); err != nil {
 		return nil, fmt.Errorf("github: %w", err)
 	}
 
-	c.downloads, err = c.newDownloads(userAgent, o.httpClient)
-	if err != nil {
-		return nil, fmt.Errorf("github: %w", err)
-	}
+	c.web, c.downloads = web, downloads
 
 	return c, nil
 }
 
-// retryFilter returns the Filter that sends a request again as classify decides.
-func (c *Client) retryFilter(classify func(httpclient.RetryOutcome) (httpclient.RetryDecision, bool)) (httpclient.Filter, error) {
+func (c *Client) retryFilter() (httpclient.Filter, error) {
 	backoff, err := resilience.ExponentialBackoff(initialBackoff, 2, maxBackoff)
 	if err != nil {
 		return nil, err
@@ -219,7 +217,7 @@ func (c *Client) retryFilter(classify func(httpclient.RetryOutcome) (httpclient.
 	}
 
 	// The ceiling of the Filter bounds each wait alone; c.wait bounds the sum.
-	return httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(classify), httpclient.WithRetryAfterCeiling(-1))
+	return httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(c.classify), httpclient.WithRetryAfterCeiling(-1))
 }
 
 func timeoutFilter(o options) (httpclient.Filter, error) {

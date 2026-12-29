@@ -131,6 +131,15 @@ func TestTheErrorOfARequestQuotesNoSecretOfAURL(t *testing.T) {
 	}
 }
 
+func TestALocationThatDoesNotParseIsLeftOutOfARefusedRedirect(t *testing.T) {
+	err := withoutQueries(&httpclient.RedirectSchemeError{From: "https", To: "http", Location: "http://a.example/%zz?sig=ghp_query"})
+
+	var scheme *httpclient.RedirectSchemeError
+	if !errors.As(err, &scheme) || *scheme != (httpclient.RedirectSchemeError{From: "https", To: "http"}) {
+		t.Errorf("withoutQueries() = %#v, want a *RedirectSchemeError with no Location", err)
+	}
+}
+
 // timeoutError is a net.Error that reports a timeout.
 type timeoutError struct{}
 
@@ -186,12 +195,17 @@ func TestADownloadPastItsTimeoutReportsTheRefusal(t *testing.T) {
 }
 
 func TestTheErrorOfABodyQuotesNothingTheServerSent(t *testing.T) {
-	for _, cause := range []error{nil, io.ErrUnexpectedEOF, context.DeadlineExceeded, context.Canceled} {
+	for cause, want := range map[error]string{
+		nil:                      "the body could not be read",
+		io.ErrUnexpectedEOF:      "read the body: unexpected EOF",
+		context.DeadlineExceeded: "read the body: context deadline exceeded",
+		context.Canceled:         "read the body: context canceled",
+	} {
 		err := errors.Join(errors.New("malformed MIME header: ghp_query"), cause)
 
 		got := bodyError(err)
-		if strings.Contains(got.Error(), "ghp_") || cause != nil && !errors.Is(got, cause) {
-			t.Errorf("bodyError(%v) = %v", err, got)
+		if got.Error() != want || cause != nil && !errors.Is(got, cause) {
+			t.Errorf("bodyError(%v) = %v, want %q", err, got, want)
 		}
 	}
 }

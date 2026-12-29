@@ -8,6 +8,16 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
+func TestAPageWhosePathDoesNotParseIsAnError(t *testing.T) {
+	s := newServer(t, answer(200, ""))
+	c := newClient(t, s.URL, WithWebURL(s.URL))
+
+	resp, err := c.Page(t.Context(), "/%zz")
+	if resp != nil || err == nil || !strings.Contains(err.Error(), "GET /%zz") || len(s.received()) != 0 {
+		t.Errorf("Page() = %v, %v after %d requests, want an error naming the path and none sent", resp, err, len(s.received()))
+	}
+}
+
 func TestAPageIsLoggedByTheLoggerOfTheClient(t *testing.T) {
 	var log bytes.Buffer
 

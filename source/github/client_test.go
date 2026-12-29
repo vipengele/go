@@ -55,6 +55,12 @@ func TestAnEmptyUserAgentIsAnError(t *testing.T) {
 	}
 }
 
+func TestATimeoutOfNothingIsAnError(t *testing.T) {
+	if _, err := NewReadClient("tool", "", WithTimeout(0)); err == nil {
+		t.Error("NewReadClient() built a client with a timeout of zero")
+	}
+}
+
 func TestANilCredentialIsAnError(t *testing.T) {
 	if _, err := NewClient("tool", nil); err == nil {
 		t.Error("NewClient() built a client with a nil credential")

@@ -3,6 +3,7 @@ package github_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -122,6 +123,15 @@ func TestLatestReleaseTagReadsTheRedirect(t *testing.T) {
 				want := github.UnexpectedRedirectError{Path: "/o/r/releases/latest", StatusCode: tt.status, Location: shown}
 				if tag != "" || pageURL != "" || !errors.As(err, &unexpected) || *unexpected != want {
 					t.Errorf("%s: = %q, %q, %v, want %+v", kind, tag, pageURL, err, want)
+				}
+
+				answer := fmt.Sprintf("status %d to %s", tt.status, shown)
+				if shown == "" {
+					answer = fmt.Sprintf("status %d with no usable Location", tt.status)
+				}
+
+				if text := "github: GET /o/r/releases/latest: unexpected answer: " + answer; err == nil || err.Error() != text {
+					t.Errorf("%s: error = %v, want %q", kind, err, text)
 				}
 			}
 		})

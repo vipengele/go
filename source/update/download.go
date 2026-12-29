@@ -322,11 +322,11 @@ func (r Config) downloadClient() *http.Client {
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		err := askRedirectRule(next, req, via)
 		// http.Client compares with ==, so an error wrapping ErrUseLastResponse is a refusal.
-		if err == nil || err == http.ErrUseLastResponse { //nolint:errorlint // see above
+		if err == nil || err == http.ErrUseLastResponse {
 			return err
 		}
 
-		return &redirectRefusedError{err: err}
+		return &redirectRefusedError{err}
 	}
 
 	return &client
@@ -335,12 +335,8 @@ func (r Config) downloadClient() *http.Client {
 // redirectRefusedError is a refusal to follow a redirect, by the caller's CheckRedirect or by the
 // maxRedirects limit.
 type redirectRefusedError struct {
-	err error
+	error
 }
-
-func (e *redirectRefusedError) Error() string { return e.err.Error() }
-
-func (e *redirectRefusedError) Unwrap() error { return e.err }
 
 // assetBody is the body of an asset's response. An error reading it can quote the signed URL the
 // request was redirected to, so each but io.EOF goes through [withoutRedirectURL].
@@ -350,7 +346,8 @@ type assetBody struct {
 
 func (b *assetBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err == nil || err == io.EOF { //nolint:errorlint // a reader ends with io.EOF itself
+	// A reader ends with io.EOF itself, and an error wrapping it can quote the URL.
+	if err == nil || err == io.EOF {
 		return n, err
 	}
 
@@ -395,7 +392,7 @@ func withoutRedirectURL(err error) error {
 
 	isRefusal := errors.As(err, &refused)
 	if isRefusal {
-		err = refused.err
+		err = refused.error
 	}
 
 	var netErr net.Error

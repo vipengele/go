@@ -25,6 +25,10 @@ type call struct {
 	method string
 	path   string
 	reads  bool
+	// download makes the call a download, which decideDownload settles.
+	download bool
+	// writerFailed reports that the error of a download is one of the writer it copies to.
+	writerFailed bool
 	// authenticated reports whether the request is sent with credentials.
 	authenticated bool
 	// handlesNotModified makes a 304 a response rather than an error.
@@ -60,7 +64,12 @@ type callKey struct{}
 // A write is sent again only after a rate limit, which GitHub answers without doing the work. After
 // any other failure it may have been done, and is reported.
 func (c *Client) classify(o httpclient.RetryOutcome) (httpclient.RetryDecision, bool) {
-	return c.decide(o, o.Request.Context().Value(callKey{}).(*call)), true
+	call := o.Request.Context().Value(callKey{}).(*call)
+	if call.download {
+		return c.decideDownload(o, call), true
+	}
+
+	return c.decide(o, call), true
 }
 
 func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryDecision {

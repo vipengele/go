@@ -21,6 +21,7 @@ import (
 	"go.vipengele.org/commons/logging/logtest"
 	"go.vipengele.org/github"
 	"go.vipengele.org/httpclient"
+	"go.vipengele.org/resilience"
 )
 
 const signature = "sig=signedsecret"
@@ -364,6 +365,11 @@ func TestADownloadThatStallsEndsAtTheEarlierDeadline(t *testing.T) {
 			_, err := client.Download(ctx, site.web.URL+"/f", &out, github.DownloadOptions{MaxBytes: 1000, Timeout: tt.timeout})
 
 			cancel()
+
+			var refusal *resilience.RefusalError
+			if errors.As(err, &refusal) != (tt.timeout == short) {
+				t.Errorf("%s, %s: error = %v, want a refusal only at the Timeout", name, kind, err)
+			}
 
 			if !errors.Is(err, context.DeadlineExceeded) || out.String() != "start" || time.Since(start) > long/2 {
 				t.Errorf("%s, %s: error = %v after %s with %q written", name, kind, err, time.Since(start), out.String())

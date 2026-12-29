@@ -28,14 +28,10 @@ type DownloadOptions struct {
 	Timeout time.Duration
 }
 
-// newDownloads returns the client of the downloads. Its chain holds no credential and no cache, and it
-// logs nothing: the URL GitHub redirects a download to carries a credential in its query.
-func (c *Client) newDownloads(userAgent string, client *http.Client) (*httpclient.Client, error) {
-	retry, err := c.retryFilter(c.classifyDownload)
-	if err != nil {
-		return nil, err
-	}
-
+// newDownloads returns the client of the downloads, which sends again as retry does. Its chain holds no
+// credential and no cache, and it logs nothing: the URL GitHub redirects a download to carries a
+// credential in its query.
+func newDownloads(userAgent string, client *http.Client, retry httpclient.Filter) (*httpclient.Client, error) {
 	return httpclient.New(
 		httpclient.WithHeader("User-Agent", userAgent),
 		// net/http asks for gzip by itself and then hides the Content-Length, which the cap is held
@@ -111,21 +107,21 @@ func (c *Client) Download(ctx context.Context, rawURL string, w io.Writer, opts 
 		return 0, errors.New("github: the download URL is not absolute")
 	}
 
-	call := &call{method: http.MethodGet, path: bareURL(u), reads: true}
+	call := &call{method: http.MethodGet, path: bareURL(u), reads: true, download: true}
 
 	ctx, done := timeout.(resilience.Deadliner).Deadline(context.WithValue(ctx, callKey{}, call))
 
-	n, ofWriter, err := c.download(ctx, call, rawURL, w, opts.MaxBytes)
+	n, err := c.download(ctx, call, rawURL, w, opts.MaxBytes)
 	// The refusal of the deadline does not stand in for an error of w.
-	if refusal := done(err); err != nil && refusal != nil && !ofWriter {
+	if refusal := done(err); err != nil && refusal != nil && !call.writerFailed {
 		err = call.failed(refusal)
 	}
 
 	return n, err
 }
 
-// download makes the request and copies the body to w. It reports whether its error is one of w.
-func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.Writer, maxBytes int64) (int64, bool, error) {
+// download makes the request and copies the body to w.
+func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.Writer, maxBytes int64) (int64, error) {
 	resp, err := c.downloads.Get(rawURL).MaxResponseBytes(maxBytes).Response(ctx)
 
 	// The Content-Length of an answer that is not a 200 is no reason to refuse it: its status is.
@@ -135,11 +131,11 @@ func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.W
 			_ = resp.Body.Close()
 		}
 
-		return 0, false, call.err
+		return 0, call.err
 	}
 
 	if err != nil {
-		return 0, false, call.failed(withoutQueries(err))
+		return 0, call.failed(withoutQueries(err))
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -148,23 +144,21 @@ func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.W
 
 	n, err := io.Copy(w, body)
 	if body.err != nil {
-		return n, false, call.failed(bodyError(body.err))
+		return n, call.failed(bodyError(body.err))
 	}
 
 	if err != nil {
-		return n, true, call.failed(err)
+		call.writerFailed = true
+
+		return n, call.failed(err)
 	}
 
-	return n, false, nil
+	return n, nil
 }
 
-// classifyDownload settles what an attempt of a download comes to, as decideDownload does.
-func (c *Client) classifyDownload(o httpclient.RetryOutcome) (httpclient.RetryDecision, bool) {
-	return c.decideDownload(o, o.Request.Context().Value(callKey{}).(*call)), true
-}
-
-// decideDownload reads one byte of the body of a 200, so that a body lost before it counts as a lost
-// connection. It reads no other body: an answer of the host of an asset can quote the signed URL.
+// decideDownload settles what the attempt o of a download comes to and whether it is sent again. It
+// reads one byte of the body of a 200, so that a body lost before it counts as a lost connection. It
+// reads no other body: an answer of the host of an asset can quote the signed URL.
 func (c *Client) decideDownload(o httpclient.RetryOutcome, call *call) httpclient.RetryDecision {
 	if o.Err != nil {
 		var refused *redirectRefusedError

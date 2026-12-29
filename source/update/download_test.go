@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -367,7 +368,8 @@ func assertNoSecret(t *testing.T, err error, secret string) {
 		}
 	}
 
-	switch e := err.(type) { //nolint:errorlint // the chain is walked one error at a time
+	// The chain is walked one error at a time.
+	switch e := err.(type) {
 	case interface{ Unwrap() error }:
 		if next := e.Unwrap(); next != nil {
 			assertNoSecret(t, next, secret)
@@ -388,7 +390,7 @@ func TestDownloadErrorHoldsNoRedirectURL(t *testing.T) {
 	)
 
 	// A listener closed at once leaves a port that refuses connections.
-	l, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // nothing to cancel
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,6 +398,11 @@ func TestDownloadErrorHoldsNoRedirectURL(t *testing.T) {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
+
+	untrusted := httptest.NewUnstartedServer(http.NotFoundHandler())
+	untrusted.Config.ErrorLog = log.New(io.Discard, "", 0)
+	untrusted.StartTLS()
+	t.Cleanup(untrusted.Close)
 
 	tests := []struct {
 		name     string
@@ -430,6 +437,7 @@ func TestDownloadErrorHoldsNoRedirectURL(t *testing.T) {
 			wantText: "context canceled",
 			wantIs:   context.Canceled,
 		},
+		{name: "untrusted certificate", location: untrusted.URL + "/asset" + query, wantText: "tls: failed to verify certificate"},
 		{name: "Location that does not parse", location: "http://[::1/asset" + query, wantText: "its cause is withheld"},
 	}
 
@@ -542,10 +550,11 @@ func TestDownloadBodyErrorHoldsNoRedirectURL(t *testing.T) {
 		wantTimeout bool
 	}{
 		{name: "unknown cause", err: quoting, wantText: "its cause is withheld"},
+		{name: "wrapped io.EOF", err: fmt.Errorf("reading /signed?sig=%s: %w", secret, io.EOF), wantText: "EOF"},
 		{
 			name:        "timeout",
 			err:         &url.Error{Op: "Get", URL: "/signed?sig=" + secret, Err: os.ErrDeadlineExceeded},
-			wantText:    "timed out",
+			wantText:    "the request timed out",
 			wantTimeout: true,
 		},
 	}
@@ -583,6 +592,19 @@ func TestDownloadBodyErrorHoldsNoRedirectURL(t *testing.T) {
 				var timeoutErr *TimeoutError
 				if got := errors.As(err, &timeoutErr); got != tc.wantTimeout {
 					t.Errorf("err = %v, is a *TimeoutError = %t, want %t", err, got, tc.wantTimeout)
+				}
+
+				// A *TimeoutError is a net.Error itself, so its cause is the one asked.
+				cause := err
+				if timeoutErr != nil {
+					cause = timeoutErr.Err
+				}
+				var netErr *requestError
+				if !errors.As(cause, &netErr) {
+					t.Fatalf("errors.As(%v) found no *requestError", cause)
+				}
+				if netErr.Timeout() != tc.wantTimeout || netErr.Temporary() != tc.wantTimeout {
+					t.Errorf("Timeout() = %t, Temporary() = %t, want both %t", netErr.Timeout(), netErr.Temporary(), tc.wantTimeout)
 				}
 				assertDirEmpty(t, dir)
 			})
@@ -653,6 +675,24 @@ func TestDownloadRedirectRefusedByTheCaller(t *testing.T) {
 				t.Errorf("requests to the refused location = %d, want 0", got)
 			}
 		})
+	}
+}
+
+func TestDownloadCutsARefusalThatStartsWithAQuery(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t"
+
+	f := newFakeRelease(t, nil, redirectHandler("/signed?sig="+secret))
+	cfg := f.config(t, t.TempDir())
+	cfg.HTTPClient.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		return errors.New("?" + r.URL.RawQuery)
+	}
+
+	err := downloadError(t, cfg, f.selection())
+	assertNoSecret(t, err, secret)
+	if want := "update: GET " + f.url(dlArchivePath) + ": "; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
 	}
 }
 
