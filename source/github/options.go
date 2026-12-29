@@ -12,6 +12,27 @@ import (
 // An Option adjusts a client NewClient or NewReadClient builds.
 type Option = rest.Option
 
+// ListOptions says how a list is read. A list call reads every page or fails. A list that changes
+// between two pages can miss or repeat an item; where GitHub gives a total_count, a number of items
+// that does not match it fails the call. PageSize is how many items one request asks for, 100 when
+// zero, and MaxPages how many pages the call reads before it fails with a *PageLimitError, 40 when
+// zero. A call refuses a field below zero, and a PageSize above 100, the most GitHub answers, before
+// anything is sent.
+type ListOptions = rest.ListOptions
+
+// A Cache holds the answers a client revalidates, each under the URL it was read from, query
+// included. Get returns the entry of a URL, false when it has none or fails to load it, and Put
+// replaces it; the call whose answer is put succeeds when Put fails.
+//
+// One cache belongs to one credential: an entry is per URL and holds whatever the token could see, so
+// a client with another credential would be handed it. A Cache must be safe for concurrent use.
+type Cache = rest.Cache
+
+// A CachedResponse is what a Cache holds of an answer: its ETag, its Link header and its body. An
+// entry with an empty ETag is not revalidated. A client shares no body slice with its callers or its
+// Cache: it copies the one it hands to Put and the one it takes from Get.
+type CachedResponse = rest.CachedResponse
+
 // WithAPIURL sets the URL request paths are appended to, https://api.github.com by default. The URL
 // of a GitHub Enterprise Server carries a path, such as https://github.example.com/api/v3. An empty
 // apiURL keeps the default.
@@ -51,3 +72,9 @@ func WithRateLimitCeiling(d time.Duration) Option { return rest.WithRateLimitCei
 // fails the call with a *httpclient.ResponseTooLargeError. The constructors refuse an n of zero or
 // less.
 func WithMaxResponseBytes(n int64) Option { return rest.WithMaxResponseBytes(n) }
+
+// WithCache revalidates reads through cache. A GET that reads carries the ETag of the entry for its
+// URL, and a 304 to it returns the cached answer as a 200 is returned. A write and a GraphQL query
+// do not touch the cache. GitHub spares the rate limit quota for a 304 only to an authenticated
+// client; an anonymous one saves transfer alone. A nil cache means none, which is the default.
+func WithCache(cache Cache) Option { return rest.WithCache(cache) }

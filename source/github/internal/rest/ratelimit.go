@@ -27,6 +27,15 @@ type call struct {
 	reads  bool
 	// handlesNotModified makes a 304 a response rather than an error.
 	handlesNotModified bool
+	// graphQL makes a 200 whose errors report a rate limit a rate limit.
+	graphQL bool
+	// cacheable lets the answer be revalidated through the Cache.
+	cacheable bool
+	// url is the Cache key of a cacheable call, and empty for any other.
+	url string
+	// cached is the entry the request is conditional on, nil when it is on none. It makes a 304 a
+	// response.
+	cached *CachedResponse
 
 	// rateLimits is how many rate limits the call has met, whether or not they named a time.
 	rateLimits int
@@ -60,7 +69,7 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 
 	code, header, now := o.Response.StatusCode, o.Response.Header, c.clock.Now()
 
-	if code < http.StatusMultipleChoices || code == http.StatusNotModified && call.handlesNotModified {
+	if code < http.StatusMultipleChoices || code == http.StatusNotModified && (call.handlesNotModified || call.cached != nil) {
 		body, err := o.Body(c.maxResponseBytes + 1)
 		if err != nil {
 			call.err = call.failed(err)
@@ -71,6 +80,12 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 		call.body, call.err = body, nil
 		if int64(len(body)) > c.maxResponseBytes {
 			call.err = call.failed(&httpclient.ResponseTooLargeError{Limit: c.maxResponseBytes})
+
+			return httpclient.DoNotRetry()
+		}
+
+		if call.graphQL && code == http.StatusOK && reportsRateLimit(body) {
+			return c.limited(call, rateLimit(newStatusError(call.method, call.path, code, body), header, now, call.rateLimits), now)
 		}
 
 		return httpclient.DoNotRetry()
@@ -82,11 +97,7 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 	call.err = status
 
 	if limit := rateLimit(status, header, now, call.rateLimits); limit != nil {
-		call.rateLimits++
-		limit.Authenticated = c.authenticated
-		call.err = limit
-
-		return c.wait(call, limit.RetryAt.Sub(now))
+		return c.limited(call, limit, now)
 	}
 
 	switch {
@@ -101,6 +112,16 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 	}
 
 	return httpclient.DoNotRetry()
+}
+
+// limited makes limit, which an answer received at now reports, the error of call, and returns the
+// decision to wait it out.
+func (c *Client) limited(call *call, limit *RateLimitError, now time.Time) httpclient.RetryDecision {
+	call.rateLimits++
+	limit.Authenticated = c.authenticated
+	call.err = limit
+
+	return c.wait(call, limit.RetryAt.Sub(now))
 }
 
 // retryRead returns the decision after an attempt whose work may have been done.
@@ -126,9 +147,12 @@ func (c *Client) wait(call *call, d time.Duration) httpclient.RetryDecision {
 
 // rateLimit returns the rate limit an answer reports, or nil when it reports none. met is how many
 // rate limits the call met before this one: unnamedWait doubles with each. A 5xx is never one,
-// whatever its Retry-After: the work may have been done.
+// whatever its Retry-After: the work may have been done. A 200 is always one, so the caller hands in
+// only one whose GraphQL errors report it.
 func rateLimit(status *StatusError, header http.Header, now time.Time, met int) *RateLimitError {
-	if status.StatusCode != http.StatusForbidden && status.StatusCode != http.StatusTooManyRequests {
+	switch status.StatusCode {
+	case http.StatusOK, http.StatusForbidden, http.StatusTooManyRequests:
+	default:
 		return nil
 	}
 

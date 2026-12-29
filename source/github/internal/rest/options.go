@@ -26,6 +26,7 @@ type options struct {
 	timeout          time.Duration
 	rateLimitCeiling time.Duration
 	maxResponseBytes int64
+	cache            Cache
 }
 
 func defaultOptions() options {
@@ -105,5 +106,14 @@ func WithRateLimitCeiling(d time.Duration) Option {
 func WithMaxResponseBytes(n int64) Option {
 	return func(o *options) {
 		o.maxResponseBytes = n
+	}
+}
+
+// WithCache revalidates reads through cache: a GET sent by Read carries the ETag of the entry for its
+// URL, and a 304 to it is answered with the entry. GitHub spares the rate limit quota for a 304 only
+// to an authenticated client. A nil cache means none, which is the default.
+func WithCache(cache Cache) Option {
+	return func(o *options) {
+		o.cache = cache
 	}
 }

@@ -165,7 +165,8 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 // A 401 has the request, a write included, sent once more with another token, and fails it with the
 // error of the exchange when that gives none. While a failed exchange is not repeated, a 401 starts none
 // either and fails the request with the error of the failed one. A second 401 is a
-// *github.TokenRejectedError.
+// *github.TokenRejectedError, and so is a first one that answers a redirected request, which is not sent
+// again: the next request gets another token.
 func (i *Installation) Filter(apiURL string) (httpclient.Filter, error) {
 	// The Filter sends a request to another origin without a token and without an error.
 	if apiURL != i.app.apiURL {
