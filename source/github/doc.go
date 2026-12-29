@@ -6,8 +6,9 @@
 //
 // A client authenticates with a Token or with an app Installation. Either
 // credential is sent to the origin of the API URL, its scheme, host and port,
-// and to no other. An http API URL sends it unencrypted. A rejected credential
-// is a *TokenRejectedError, and the call is never sent again without one. App
+// and to no other. With a credential, an http API URL is refused unless its host
+// is localhost or a loopback IP address. A rejected credential is a
+// *TokenRejectedError, and the call is never sent again without one. App
 // authentication, which holds a private key, is the package
 // go.vipengele.org/github/app, which this package never imports.
 //

@@ -213,6 +213,33 @@ func TestNewRefuses(t *testing.T) {
 	}
 }
 
+func TestACredentialIsRefusedOverHTTPBeyondTheLocalMachine(t *testing.T) {
+	for apiURL, refused := range map[string]bool{
+		"http://github.example.com/api/v3": true,
+		"HTTP://github.example.com":        true,
+		"http://localhost.example.com":     true,
+		"http://10.0.0.1:8080":             true,
+		"http://0.0.0.0":                   true,
+		"http://[2001:db8::1]":             true,
+		"https://github.example.com":       false,
+		"http://localhost:8080":            false,
+		"http://LOCALHOST":                 false,
+		"http://127.0.0.2:8080/api/v3":     false,
+		"http://[::1]:8080":                false,
+		"http://[::ffff:127.0.0.1]":        false,
+	} {
+		_, err := New("tool", tokenFilter(), WithAPIURL(apiURL))
+
+		if _, isConfig := errors.AsType[*httpclient.ConfigError](err); isConfig != refused || (err != nil) != refused {
+			t.Errorf("%s: err = %v, want a *httpclient.ConfigError: %t", apiURL, err, refused)
+		}
+
+		if _, err := New("tool", nil, WithAPIURL(apiURL)); err != nil {
+			t.Errorf("%s without a credential: err = %v", apiURL, err)
+		}
+	}
+}
+
 func TestResend(t *testing.T) {
 	const half, full = 500 * time.Millisecond, time.Second
 

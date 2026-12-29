@@ -346,6 +346,14 @@ func TestNewRefusesAnAPIURLThatDoesNotParse(t *testing.T) {
 	assertHoldsNone(t, fmt.Sprintf("%v %+v", err, err), password)
 }
 
+func TestNewRefusesAnAPIURLThatSendsTheJWTUnencrypted(t *testing.T) {
+	_, err := New("tool", appID, pkcs1(newKey(t)), github.WithAPIURL("http://github.example.com/api/v3"))
+
+	if !isA[*httpclient.ConfigError](err) {
+		t.Errorf("err = %v, want a *httpclient.ConfigError", err)
+	}
+}
+
 func TestNewLeavesTheCallersOptionsAsTheyAre(t *testing.T) {
 	opts := make([]github.Option, 1, 2)
 	opts[0] = github.WithLogger(logging.Discard())

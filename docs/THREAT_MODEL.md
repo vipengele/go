@@ -113,6 +113,8 @@ wrote it.
   - A token or JWT reaches the API origin alone, through the Filter of `github/internal/rest/bearer.go`.
     An installation token is held in memory by `httpclient.OAuth2`, bound to that origin
     (`github/app/installation.go`). A rejected credential is never followed by an anonymous request.
+  - A client with a credential is refused on an `http` API URL, unless the host is `localhost` or a loopback
+    IP address (`github/internal/rest/client.go`).
   - An App's private key is held in memory, parsed, and signs a JWT for each request the App sends as
     itself (`github/app/app.go`, `github/app/jwt.go`). `github/app` reads no file and no environment
     variable, and an error about a key quotes none of it.
