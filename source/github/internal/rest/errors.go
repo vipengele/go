@@ -135,7 +135,8 @@ func (e *PageLimitError) Error() string {
 
 // An IncompleteListError is a list whose pages do not describe one list: its items are not as many as
 // its total_count says, or a field that describes the whole list differs between two pages. Both
-// happen when the list changes while it is read.
+// happen when the list changes while it is read. It is also a list that may be cut at the most
+// entries GitHub covers in it, which Limit gives.
 type IncompleteListError struct {
 	// Path is the path of the list below the API URL, without its query.
 	Path string
@@ -146,10 +147,18 @@ type IncompleteListError struct {
 	// Changed is the name of the field that differs between two pages, and Want and Got are then 0.
 	// It is empty when the numbers of items differ.
 	Changed string
+	// Limit is the most entries GitHub covers in the list, such as the files of a pull request or the
+	// check suites whose runs it lists, when that cap may have cut the list. Want and Got are then 0.
+	// It is 0 otherwise.
+	Limit int
 }
 
-// Error names the path, and the field that changed or the two numbers.
+// Error names the path, and the cap, the field that changed or the two numbers.
 func (e *IncompleteListError) Error() string {
+	if e.Limit != 0 {
+		return fmt.Sprintf("github: list %s: incomplete: may be cut, GitHub covers at most %d", e.Path, e.Limit)
+	}
+
 	if e.Changed != "" {
 		return fmt.Sprintf("github: list %s: incomplete: %s changed between pages", e.Path, e.Changed)
 	}

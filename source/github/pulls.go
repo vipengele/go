@@ -88,7 +88,7 @@ func (r reads) PullRequestStack(ctx context.Context, owner, repo string, number 
 }
 
 // PullRequestFiles lists the files the pull request of number changes. GitHub lists 3000 at most, so
-// a list of that length is an error: it cannot be told from a list that is cut.
+// a list of that length is an *IncompleteListError: it cannot be told from a list that is cut.
 func (r reads) PullRequestFiles(ctx context.Context, owner, repo string, number int, opts ListOptions) ([]PullRequestFile, error) {
 	path := repoPath(owner, repo, "pulls/"+strconv.Itoa(number)+"/files")
 
@@ -98,7 +98,7 @@ func (r reads) PullRequestFiles(ctx context.Context, owner, repo string, number 
 	}
 
 	if len(files) >= maxPullRequestFiles {
-		return nil, fmt.Errorf("github: list %s: GitHub lists %d files at most, so the list may be cut", path, maxPullRequestFiles)
+		return nil, &IncompleteListError{Path: path, Limit: maxPullRequestFiles}
 	}
 
 	return files, nil

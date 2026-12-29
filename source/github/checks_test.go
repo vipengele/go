@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +72,13 @@ func TestCheckRunsThatMayBeCutAreAnError(t *testing.T) {
 		got, err := c.CheckRuns(t.Context(), "o", "r", "abc", ListOptions{})
 		if cut && (err == nil || got != nil) {
 			t.Errorf("%s: CheckRuns() = %+v, %v, want an error and no runs", suites, got, err)
+		}
+
+		var incomplete *IncompleteListError
+
+		wantIncomplete := IncompleteListError{Path: "/repos/o/r/commits/abc/check-runs", Limit: 1000}
+		if suites == `{"total_count": 1000}` && (!errors.As(err, &incomplete) || *incomplete != wantIncomplete) {
+			t.Errorf("%s: err = %v, want %+v", suites, err, wantIncomplete)
 		}
 
 		if !cut && (err != nil || len(got) != 1) {

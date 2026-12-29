@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -141,6 +142,13 @@ func TestPullRequestFilesAtGitHubsCapAreAnError(t *testing.T) {
 		got, err := c.PullRequestFiles(t.Context(), "o", "r", 7, ListOptions{})
 		if (err != nil) != cut || cut && got != nil || !cut && len(got) != count {
 			t.Errorf("%d files: %d returned, err = %v", count, len(got), err)
+		}
+
+		var incomplete *IncompleteListError
+
+		wantIncomplete := IncompleteListError{Path: "/repos/o/r/pulls/7/files", Limit: 3000}
+		if cut && (!errors.As(err, &incomplete) || *incomplete != wantIncomplete) {
+			t.Errorf("%d files: err = %v, want %+v", count, err, wantIncomplete)
 		}
 	}
 }

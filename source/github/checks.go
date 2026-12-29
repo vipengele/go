@@ -50,12 +50,13 @@ func (c *CheckRun) UnmarshalJSON(data []byte) error {
 
 // CheckRuns lists the latest check runs of the commit sha names. GitHub lists the runs of the 1000
 // most recent check suites only, so after the runs one more request reads how many suites the commit
-// has. A count of 1000 or more is an error: the list may be cut. So is an answer with no count.
+// has. A count of 1000 or more is an *IncompleteListError: the list may be cut. An answer with no count
+// is an error too.
 func (r reads) CheckRuns(ctx context.Context, owner, repo, sha string, opts ListOptions) ([]CheckRun, error) {
 	commit := "commits/" + url.PathEscape(sha)
-	path := repoPath(owner, repo, commit+"/check-runs?filter=latest")
+	path := repoPath(owner, repo, commit+"/check-runs")
 
-	runs, err := listWrapped[CheckRun](ctx, r.rest, path, "check_runs", opts)
+	runs, err := listWrapped[CheckRun](ctx, r.rest, path+"?filter=latest", "check_runs", opts)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +75,7 @@ func (r reads) CheckRuns(ctx context.Context, owner, repo, sha string, opts List
 	}
 
 	if *suites.TotalCount >= maxCheckSuites {
-		return nil, fmt.Errorf("github: list %s: GitHub lists the runs of %d check suites at most, so the list may be cut", path, maxCheckSuites)
+		return nil, &IncompleteListError{Path: path, Limit: maxCheckSuites}
 	}
 
 	return runs, nil
