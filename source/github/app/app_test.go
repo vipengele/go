@@ -254,6 +254,10 @@ func TestAKeyThatCannotSignFailsTheCallUnsent(t *testing.T) {
 
 	t.Setenv("GODEBUG", "rsa1024min=1")
 
+	if token, err := signJWT(small, appID, start()); token != "" || err == nil {
+		t.Errorf("signJWT() = %q, %v, want no JWT and an error", token, err)
+	}
+
 	s := newAPI(t, map[string]http.HandlerFunc{"GET /app": answer(200, `{"slug":"my-app"}`)})
 
 	_, err = newApp(t, small, s.URL).Slug(t.Context())
