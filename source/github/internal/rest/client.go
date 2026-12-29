@@ -59,6 +59,9 @@ type Request struct {
 	Body any
 	// HandlesNotModified makes a 304 a Response. Without it a 304 is a *StatusError.
 	HandlesNotModified bool
+	// MaxResponseBytes caps the body of a successful response of this request where it is below the
+	// cap of the Client, which alone applies when it is zero.
+	MaxResponseBytes int64
 
 	// graphQL has the errors of a 200 looked at for a rate limit.
 	graphQL bool
@@ -203,6 +206,7 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		handlesNotModified: r.HandlesNotModified,
 		graphQL:            r.graphQL,
 		paginated:          r.paginated,
+		maxResponseBytes:   r.MaxResponseBytes,
 		// A request that handles a 304 manages its conditions itself.
 		cacheable: reads && r.Method == http.MethodGet && !r.HandlesNotModified,
 	}
