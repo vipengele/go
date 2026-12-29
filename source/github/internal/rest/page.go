@@ -296,8 +296,9 @@ func decodeTotal(answer map[string]json.RawMessage) (int, error) {
 	return *total, nil
 }
 
-// paginate reads the pages of r, from 1, and joins what decode returns for each. The Link header says
-// only whether there is a next page: its URL is not followed. A page that names no next one ends the
+// paginate reads the pages of r, from 1, and joins what decode returns for each. The URL of the next
+// link is not requested: only its after parameter is taken from it, the cursor of a list GitHub refuses
+// to read deep by page, and sent in place of page. A page that names no next one ends the
 // list, whatever its size, since no such page is answered from the Cache. The page at MaxPages is read
 // without the Cache: a next relation restored to a 304 there fails a list that has shrunk to fit.
 func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions, decode func([]byte) ([]T, error)) ([]T, error) {
@@ -316,9 +317,17 @@ func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions
 	r.paginated = true
 
 	all := []T{}
+	after := ""
 
 	for page := 1; page <= opts.MaxPages; page++ {
-		query.Set("page", strconv.Itoa(page))
+		if after == "" {
+			query.Del("after")
+			query.Set("page", strconv.Itoa(page))
+		} else {
+			query.Del("page")
+			query.Set("after", after)
+		}
+
 		r.uncached = page == opts.MaxPages
 
 		resp, err := c.Read(ctx, r)
@@ -333,20 +342,40 @@ func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions
 
 		all = append(all, items...)
 
-		if !hasNext(resp.Header.Values("Link")) {
+		next, ok := nextLink(resp.Header.Values("Link"))
+		if !ok {
 			return all, nil
 		}
+
+		after = cursor(next)
 	}
 
 	return nil, &PageLimitError{Path: requestPath(c.apiURL, r.Path), PageSize: opts.PageSize, MaxPages: opts.MaxPages}
 }
 
-// hasNext reports whether a link of the values of a Link header has the relation next. The URL of a
-// link, between angle brackets, is not looked at.
+// cursor returns the after parameter of the URL next, or "" when it holds none or does not parse.
+func cursor(next string) string {
+	u, err := url.Parse(next)
+	if err != nil {
+		return ""
+	}
+
+	return u.Query().Get("after")
+}
+
+// hasNext reports whether a link of the values of a Link header has the relation next.
 func hasNext(values []string) bool {
+	_, ok := nextLink(values)
+
+	return ok
+}
+
+// nextLink returns the URL, between angle brackets, of the first link of the values of a Link header
+// that has the relation next.
+func nextLink(values []string) (string, bool) {
 	for _, value := range values {
 		for _, link := range strings.Split(value, "<")[1:] {
-			_, params, _ := strings.Cut(link, ">")
+			target, params, _ := strings.Cut(link, ">")
 
 			for param := range strings.SplitSeq(params, ";") {
 				name, relations, _ := strings.Cut(param, "=")
@@ -357,12 +386,12 @@ func hasNext(values []string) bool {
 				// The comma that separates the next link is part of the last parameter.
 				for relation := range strings.FieldsSeq(strings.Trim(relations, " \t,\"")) {
 					if strings.EqualFold(relation, "next") {
-						return true
+						return target, true
 					}
 				}
 			}
 		}
 	}
 
-	return false
+	return "", false
 }

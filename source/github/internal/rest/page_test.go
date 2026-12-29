@@ -114,6 +114,27 @@ func TestListQuery(t *testing.T) {
 	}
 }
 
+func TestListCursor(t *testing.T) {
+	s := newServer(t,
+		answer(200, `[1]`, "Link", `<https://elsewhere.example/y?page=2&after=abc>; rel="next"`),
+		answer(200, `[2]`))
+
+	items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, ListOptions{})
+	if err != nil || !slices.Equal(items, []int{1, 2}) {
+		t.Fatalf("items = %v, err = %v", items, err)
+	}
+
+	var uris []string
+	for _, r := range s.received() {
+		uris = append(uris, r.uri)
+	}
+
+	want := []string{"/x?page=1&per_page=100", "/x?after=abc&per_page=100"}
+	if !slices.Equal(uris, want) {
+		t.Errorf("requests = %q, want %q", uris, want)
+	}
+}
+
 func TestListRefusesOptions(t *testing.T) {
 	for name, opts := range map[string]ListOptions{
 		"a negative page size":  {PageSize: -1},
