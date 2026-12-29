@@ -443,9 +443,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing passes an empty label",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:104-121",
@@ -493,9 +494,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
-      "commit": null,
+      "check_reason": "The next URL cursor was dropped",
+      "commit": "08b38681a15529ad910db35b371186ee37d2af68",
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": "no-repro",
       "evidence": [
         "source/github/internal/rest/page.go:299-320",
@@ -528,14 +530,14 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "introduced",
-      "outcome": "dismissed",
+      "outcome": "fixed",
       "pass": 4,
       "path": "source/github/issues.go",
       "reachable_by": null,
       "reason": "no repro: GitHub REST docs for listing repository issues and for pagination state no limit on the page parameter and show page-number links on this endpoint; the live API was not tried, since no repository of that size is reachable from this session",
       "risk": null,
       "severity": "AMBER",
-      "test": null,
+      "test": "TestListCursor",
       "tracked": null
     },
     {
@@ -604,9 +606,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing encodes these types",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:32-51",
@@ -654,9 +657,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing passes an empty label",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:104-123",
@@ -704,9 +708,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
-      "commit": null,
+      "check_reason": "The next URL cursor was dropped",
+      "commit": "08b38681a15529ad910db35b371186ee37d2af68",
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": "no-repro",
       "evidence": [
         "source/github/internal/rest/page.go:299-301",
@@ -739,14 +744,14 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "introduced",
-      "outcome": "dismissed",
+      "outcome": "fixed",
       "pass": 5,
       "path": "source/github/issues.go",
       "reachable_by": null,
       "reason": "no repro: GitHub REST docs state no limit on the page parameter; the live API was not tried, since no repository large enough is within this session access",
       "risk": null,
       "severity": "AMBER",
-      "test": null,
+      "test": "TestListCursor",
       "tracked": null
     },
     {
@@ -810,9 +815,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing strips Link",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:336-338",
@@ -857,13 +863,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cd67d0c6db5af0d3fb229ad03a4eff2b48374ed4",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-29T04:18:03Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -967,6 +967,26 @@
       "step": "pass",
       "unfixed": [],
       "warnings": []
+    },
+    {
+      "commits": [
+        "08b38681a15529ad910db35b371186ee37d2af68"
+      ],
+      "fingerprints": [
+        "61ba8005252a",
+        "78a563baec49",
+        "7f652442f67d",
+        "a65005549dc7"
+      ],
+      "head_after": "08b38681a15529ad910db35b371186ee37d2af68",
+      "head_before": "cd67d0c6db5af0d3fb229ad03a4eff2b48374ed4",
+      "pass": 5,
+      "recorded": "2026-12-29T04:19:38Z",
+      "step": "check",
+      "unfixed": [],
+      "warnings": [
+        "a65005549dc7: fixed by 08b38681a155, which touches none of source/github/issues.go"
+      ]
     }
   ],
   "unreliable": null,
