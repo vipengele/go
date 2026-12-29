@@ -88,3 +88,55 @@ func ExampleWithCache() {
 	fmt.Println(client != nil)
 	// Output: true
 }
+
+func ExampleReadClient_ReviewThreads() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	threads, err := client.ReviewThreads(context.Background(), "owner", "repo", 1, github.ListOptions{})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	// Whom to trust is the caller's decision, made on the author's login and kind.
+	trusted := github.Actor{Login: "reviewer[bot]", Type: "Bot"}
+
+	for _, thread := range threads {
+		for _, comment := range thread.Comments {
+			if !thread.Resolved && comment.Author == trusted {
+				fmt.Println(thread.Path, comment.URL)
+			}
+		}
+	}
+}
+
+func ExampleReadClient_FileContent() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	// A file longer than the cap is an error, never a cut file.
+	content, err := client.FileContent(context.Background(), "owner", "repo", "docs/README.md", "main", 1<<20)
+	if errors.Is(err, github.ErrNotFound) {
+		fmt.Println("no such file, or one the token cannot see")
+
+		return
+	}
+
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Printf("%s", content)
+}

@@ -20,14 +20,18 @@ golangci-lint run
 - `ReadClient` and `Client` share methods by embedding: a method that reads goes on `reads` and sends
   through `rest.Client.Read`, one that writes goes on `writes` and sends through `rest.Client.Write`.
   The choice is by effect, not HTTP method, and decides what is sent again after a failure.
-- A list endpoint goes through `rest.List`, or `rest.ListWrapped` for an object with `total_count`,
-  never a loop of its own: every page is read or the call fails.
+- A REST read goes through the helpers of `get.go`: `get` for one object, `list` for an array,
+  `listWrapped` for an object with `total_count`, and `rest.ListWrappedWith` when the object also holds
+  a string about the whole list. A list never has a loop of its own: every page is read or the call fails.
+- A GraphQL connection is read through `connection.page`, which refuses a null page or node, and a
+  GraphQL author through `graphQLActor.actor`, which spells a bot as REST does.
 - `ListWrapped` fails when fewer items can be read than `total_count` says, as may happen where
   GitHub caps results (filtered workflow runs).
 - A GraphQL query goes through `Query` or `QueryPages`, never a hand-written document, and no
   mutation is exported.
 - A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write.
-- A request that sets `HandlesNotModified` or `If-None-Match` bypasses the cache.
+- A request that sets `HandlesNotModified` or `If-None-Match` bypasses the cache. A read that sends
+  its own `Accept` must, since the cache keys an entry by URL alone.
 - `depguard` in `.golangci.yml` allows the standard library and the packages it names, each ending in
   `$`: an entry without it matches by prefix, so `go.vipengele.org/github` would admit
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.

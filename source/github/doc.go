@@ -1,8 +1,16 @@
 // Package github is a client for GitHub's REST and GraphQL APIs, built on
-// go.vipengele.org/httpclient. It reads from both.
+// go.vipengele.org/httpclient.
 //
 // The client comes as two types: ReadClient has no method that writes, and
 // Client has the writes. A request GitHub refuses is returned as a typed error.
+//
+// Both types read pull requests with their files, reviews, review comments and review threads; issues
+// with their comments, events and links; labels; commit statuses, check runs and workflow runs; an
+// account's permission; the signed-in user; and one file's contents.
+//
+// No type says whether the viewer wrote something. GitHub's viewer is the person under a person's
+// token and the App under an App's, so the same answer would mean a different author for each. An
+// Actor gives the author's login and kind, and the caller decides whom to trust.
 //
 // A list or a paged query is read to its end or fails: with a *PageLimitError
 // past its page limit, with an *IncompleteListError when a list does not hold
@@ -15,7 +23,8 @@
 // mutation in the text never runs.
 //
 // WithCache takes one cache per credential: an entry is per URL and holds what
-// the token could see. A 304 spares rate limit quota only when the client is
+// the token could see. FileContent is never cached, since what its URL answers
+// depends on the Accept header. A 304 spares rate limit quota only when the client is
 // authenticated.
 //
 // A rate-limited call waits for the time Retry-After gives when the answer
