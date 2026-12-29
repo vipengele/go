@@ -154,6 +154,28 @@ func TestListFollowsANextLinkThatDoesNotParseByPage(t *testing.T) {
 	}
 }
 
+func TestListDropsACursorTheNextLinkDoesNotName(t *testing.T) {
+	s := newServer(t,
+		answer(200, `[1]`, "Link", `<u?after=abc>; rel="next"`),
+		answer(200, `[2]`, "Link", `<u>; rel="next"`),
+		answer(200, `[3]`))
+
+	items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, ListOptions{})
+	if err != nil || !slices.Equal(items, []int{1, 2, 3}) {
+		t.Fatalf("items = %v, err = %v", items, err)
+	}
+
+	var uris []string
+	for _, r := range s.received() {
+		uris = append(uris, r.uri)
+	}
+
+	want := []string{"/x?page=1&per_page=100", "/x?after=abc&per_page=100", "/x?page=3&per_page=100"}
+	if !slices.Equal(uris, want) {
+		t.Errorf("requests = %q, want %q", uris, want)
+	}
+}
+
 func TestListRefusesOptions(t *testing.T) {
 	for name, opts := range map[string]ListOptions{
 		"a negative page size":  {PageSize: -1},
@@ -171,6 +193,12 @@ func TestListRefusesOptions(t *testing.T) {
 			wrapped, err := ListWrapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs", opts)
 			if err == nil || wrapped != nil || len(s.received()) != 0 {
 				t.Errorf("wrapped items = %v, err = %v after %d requests", wrapped, err, len(s.received()))
+			}
+
+			with, value, err := ListWrappedWith[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"},
+				"runs", "state", opts)
+			if err == nil || with != nil || value != "" || len(s.received()) != 0 {
+				t.Errorf("items = %v, value = %q, err = %v after %d requests", with, value, err, len(s.received()))
 			}
 		})
 	}
@@ -466,6 +494,13 @@ func TestDecodeStringFailsEmpty(t *testing.T) {
 				t.Errorf("value = %q, err = %v, want an empty string and an error", value, err)
 			}
 		})
+	}
+}
+
+func TestNextLinkFailsEmpty(t *testing.T) {
+	target, ok := nextLink([]string{`<u>; rel="prev"`})
+	if target != "" || ok {
+		t.Errorf("target = %q, ok = %t, want an empty string and false", target, ok)
 	}
 }
 
