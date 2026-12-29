@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/httpserver"
@@ -23,6 +24,8 @@ type API struct {
 	health     *health.Health
 	authorizer Authorizer
 	unbounded  bool // whether the schemas of a request may leave a length open
+	// bodyTimeout bounds the arrival of a request body; see BodyTimeout.
+	bodyTimeout time.Duration
 }
 
 // Controller groups the operations of one part of an API.
@@ -78,6 +81,16 @@ func (a *API) AllowUnboundedSchemas() *API {
 	return a
 }
 
+// BodyTimeout sets how long the body of a request to an operation may take to arrive, counted from when
+// the server or the handler first reads it. A body that takes longer is a 408 with the code
+// request_timeout. For that body it takes the place of the server's Read timeout, so it may be longer, and
+// the server's Write timeout counts from the end of the body.
+// A d of zero or less keeps the default: DefaultBodyTimeout, or the Read timeout where that is shorter.
+func (a *API) BodyTimeout(d time.Duration) *API {
+	a.bodyTimeout = d
+	return a
+}
+
 // ServeHTTP answers every request 500: only the handler ConfigureServer returns serves the operations.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logging.Default().ErrorContext(r.Context(),
@@ -108,7 +121,8 @@ func (a *API) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (
 	if probes == nil {
 		probes = health.New()
 	}
-	s := &server{matcher: matcher, operations: map[*operation]*served{}, probes: probes.Handler(), logger: info.Logger}
+	s := &server{matcher: matcher, operations: map[*operation]*served{}, probes: probes.Handler(), logger: info.Logger,
+		bodyTimeout: a.bodyTimeout}
 	if info.Authenticated {
 		s.authorizer = a.authorizer
 	}

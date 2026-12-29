@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.vipengele.org/commons/logging"
 	"go.vipengele.org/commons/securityctx"
@@ -19,6 +20,8 @@ type server struct {
 	authorizer Authorizer // nil refuses every request to a secured operation
 	probes     http.Handler
 	logger     *logging.Logger
+	// bodyTimeout is what API.BodyTimeout was given, not above zero for the default.
+	bodyTimeout time.Duration
 }
 
 // served is what serves one operation.
@@ -75,6 +78,9 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 		inner.Header = r.Header.Clone()
 		inner.Header.Del("Accept-Encoding")
 	}
+	if inner.Body != nil && inner.Body != http.NoBody {
+		inner.Body = timedBody(w, r, inner.Body, s.bodyTimeout)
+	}
 	in, err := op.checker.request(inner, found.params)
 	if err != nil {
 		return err
@@ -84,6 +90,9 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) error {
 		if unread := (*unreadableError)(nil); errors.As(err, &unread) {
 			s.log(r.Context(), slog.LevelWarn, op.declaration, "openapi: request body refused by the handler's type",
 				slog.String("cause", unread.cause))
+		}
+		if late := (*lateBodyError)(nil); errors.As(err, &late) {
+			return lateRejection(err)
 		}
 		return err
 	}

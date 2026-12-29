@@ -67,6 +67,13 @@
 // No body is decoded. One with a Content-Encoding other than identity is refused with a 415, unless the
 // operation declares that header as a parameter: the handler then gets the body as it was sent.
 //
+// The body of a request to an operation has to arrive within DefaultBodyTimeout, or the server's Read
+// timeout where that is shorter, unless API.BodyTimeout says otherwise: a later one is a 408 with the code
+// request_timeout. The time runs from the first read, by the server for a JSON body and by the handler for
+// any other. It takes the place of the Read timeout and of a read deadline set before that read, and the
+// server's Write timeout counts from the end of the body, in place of a write deadline set before it. A
+// handler that returns the error of the read, or one that wraps it, is answered the 408.
+//
 // # Responses
 //
 // Every response is checked against the document, those a raw handler writes included. Of one that is

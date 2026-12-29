@@ -38,6 +38,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   schema on each object and array, and the digests that `uniqueItems` compares. It works on copies of the
   compiled schemas, which concurrent requests share, and is pooled with them. `judges.refusal` gives the first
   thing wrong with a request value.
+- `body.go` — the limit on how long a request body takes to arrive, and the 408. It moves the read and
+  write deadlines of the connection at the first read of the body.
 - `params.go` — the effective parameters, the supported styles and how a text is read as the value the
   schema accepts; the rule is in `testdata/contract/README.md`.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a

@@ -149,6 +149,9 @@ func (c *checker) checkEncoding(header http.Header) error {
 }
 
 func readRejection(err error) *httpserver.Rejection {
+	if late := (*lateBodyError)(nil); errors.As(err, &late) {
+		return lateRejection(err)
+	}
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		return &httpserver.Rejection{
 			Status: http.StatusRequestEntityTooLarge, Code: httpserver.CodeBodyTooLarge,
