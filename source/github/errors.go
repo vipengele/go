@@ -15,7 +15,8 @@ var (
 )
 
 // A StatusError is an answer of GitHub with a status of 300 or above, or the 200 to a GraphQL query
-// whose errors report a rate limit, which only a *RateLimitError wraps.
+// whose errors report a rate limit, which only a *RateLimitError wraps. A download makes one of every
+// status but 200, its Path the whole URL without its query.
 type StatusError = rest.StatusError
 
 // An ErrorDetail is one entry of the errors array of an answer.
