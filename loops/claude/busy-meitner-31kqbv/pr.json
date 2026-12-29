@@ -438,16 +438,171 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/issues.go:104-121",
+        "source/github/issues_test.go:105",
+        "source/github/issues_test.go:148"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A tool splits an unset setting with strings.Split(\"\", \",\"), which gives []string{\"\"}, and passes it to the exported Issues(ctx, owner, repo, \"open\", labels, opts). The loop finds no comma, len(labels) is 1, and the request is /issues?labels=&state=open. GitHub ignores the empty filter and returns all open issues, and the tool acts on issues that carry none of the labels it filters on, with no error.\n\nRefuse an empty label in the same check that refuses one with a comma, before anything is sent.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 7f652442f67d -->\n",
+        "fingerprint": "7f652442f67d",
+        "issue": "**AMBER \u2014 correctness**\n\nIssues promises that an issue is listed only when it has every one of labels, and it refuses a label holding a comma because the filter cannot name it. An empty label cannot be named by the filter either, but it is accepted. A slice holding only an empty string sends labels= with no value, which GitHub should treat as no filter, so the caller silently gets every issue in place of the filtered ones. No caller in the tree passes one; it is reachable through the exported method. How GitHub treats the empty value was not confirmed.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "ca27fb509ac41782ef478a3846484bd01c279303",
+        "roots": [
+          5081772298
+        ],
+        "severity": "AMBER",
+        "start_line": 123
+      },
+      "fingerprint": "7f652442f67d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 123,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The only calls to Issues are its tests; none passes an empty label, and nothing documents one.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "Nothing supplies an empty label",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "no-repro",
+      "evidence": [
+        "source/github/internal/rest/page.go:299-320",
+        "source/github/issues.go:123"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A caller lists a repository with more than about 10,000 issues and pull requests using Issues(ctx, owner, repo, \"all\", nil, ListOptions{MaxPages: 1000}). Pages 1 to 100 succeed. paginate then sends page=101 in place of following the after= cursor of the Link header. GitHub answers 422, saying that the page parameter is not supported for large datasets, and the call discards all 10,000 items it has read and returns the error.\n\nConfirm the limit against GitHub. If it holds, follow the after cursor of the Link's next URL for this endpoint in rest.paginate, or document the bound on Issues.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 a65005549dc7 -->\n",
+        "fingerprint": "a65005549dc7",
+        "issue": "**AMBER \u2014 correctness**\n\nIssues is read by page number, through paginate, which never follows the Link URL. GitHub refuses page-number pagination on the issues list for large datasets and asks for the cursor (after) that its Link header carries. A repository past that size therefore cannot be listed whatever MaxPages the caller sets, although *PageLimitError suggests that a larger MaxPages helps. The failure is loud, a *StatusError, but the read is impossible. GitHub's limit is recalled from its behaviour and was not verified here.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "ca27fb509ac41782ef478a3846484bd01c279303",
+        "roots": [
+          5081772306
+        ],
+        "severity": "AMBER",
+        "start_line": 122
+      },
+      "fingerprint": "a65005549dc7",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 122,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "no repro: GitHub REST docs for listing repository issues and for pagination state no limit on the page parameter and show page-number links on this endpoint; the live API was not tried, since no repository of that size is reachable from this session",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/cache.go:70-85",
+        "source/github/internal/rest/page.go:319-339"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A caller builds NewReadClient with WithCache and calls IssueComments (source/github/issues.go:125) with the default options on an issue with 4001 comments. Page 40 is full, names rel=next and is stored with that Link, and the call correctly fails with *PageLimitError. Comment 4001 is then deleted. The next call sends page 40's ETag; the body is unchanged, so GitHub answers 304 without a Link. cachedAnswer restores the old rel=next, hasNext is true, the loop ends at MaxPages, and the call returns *PageLimitError although exactly 4000 comments exist and fit. Every later call repeats this. PageSize 2 with MaxPages 1 on a list that goes from 3 items to 2 reproduces it on a small scale.\n\nDo not make the page at MaxPages conditional: have paginate mark that request as not cacheable, so its Link is always fresh. Add a test for a cached list that shrinks to exactly MaxPages full pages.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 4ede4b800f21 -->\n",
+        "fingerprint": "4ede4b800f21",
+        "issue": "**AMBER \u2014 correctness**\n\nA cached rel=next is restored on every 304 without a Link, although a page's ETag does not cover what follows the page. The change handles a list that grew, but not one that shrank. When the restored next relation sits on the page that is also the last one MaxPages allows, paginate returns a *PageLimitError for a list that fits the limit. The error repeats on every read for as long as that page's body stays the same, so the caller loses a list it could read without a cache. It applies to every array list the change exports (Labels, Issues, IssueComments, IssueEvents, Reviews, ReviewComments, CommitStatuses, PullRequestFiles, BlockedBy, SubIssues). The one step not confirmed is that GitHub omits Link on such a 304, which the code's own comment says it may.\n\n",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/cache.go",
+        "reviewed_head": "ca27fb509ac41782ef478a3846484bd01c279303",
+        "roots": [
+          5081772433
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "4ede4b800f21",
+      "fix_files": [
+        "source/github/internal/rest/page.go",
+        "source/github/internal/rest/client.go",
+        "source/github/internal/rest/cache_test.go",
+        "source/github/internal/rest/options.go",
+        "source/github/options.go",
+        "source/github/doc.go",
+        "source/github/AGENTS.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 1,
+      "loses": "A caller using WithCache gets a PageLimitError for a list that shrank to exactly MaxPages full pages.",
+      "needs": [
+        {
+          "condition": "A list past the limit shrinks to exactly MaxPages full pages",
+          "line": "source/github/internal/rest/page.go:319"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/github/internal/rest/cache.go",
+      "reachable_by": "source/github/issues.go:128",
+      "reason": "The page at MaxPages is neither conditional nor stored",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestCachedListThatShrankToThePageLimitFits",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "ca27fb509ac41782ef478a3846484bd01c279303",
-    "pass": 4,
-    "review_base": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
-    "started": "2026-12-29T04:10:06Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -513,6 +668,23 @@
       "pass": 3,
       "recorded": "2026-12-29T04:03:01Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "7de35e5a59cb4763cc26ae303d5844a3ff2449ff"
+      ],
+      "fingerprints": [
+        "4ede4b800f21",
+        "7f652442f67d",
+        "a65005549dc7"
+      ],
+      "head_after": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+      "head_before": "ca27fb509ac41782ef478a3846484bd01c279303",
+      "pass": 4,
+      "recorded": "2026-12-29T04:12:31Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
