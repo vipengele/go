@@ -82,7 +82,9 @@ wrote it.
   a telemetry collector's endpoint, holds a credential by design and stays a secret. So does the signed URL
   GitHub redirects a download to: `github`'s `Download` writes no log record, and its errors name each URL
   without its query, fragment and userinfo. `update`'s download errors name the asset URL, not the
-  redirected one.
+  redirected one, except that a refusal by the caller's `CheckRedirect` can name the host and path
+  redirected to, never userinfo, a query or a fragment. `update` drops the userinfo of a redirect's target
+  and sends it no `Referer`.
 - **Library code never logs what the table forbids. The application's redaction rules cover what the
   application passes in.**
 - **A function that takes an ID assumes it is opaque**, so the ID may be logged. Passing an email address, a

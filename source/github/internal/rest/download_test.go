@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"go.vipengele.org/httpclient"
@@ -192,6 +193,37 @@ func TestADownloadPastItsTimeoutReportsTheRefusal(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout {
 		t.Errorf("Download() error = %v, want the refusal of the timeout", err)
 	}
+}
+
+// A read error that wraps io.EOF ends the copy as a failure of the body, not as one of the writer.
+func TestABodyErrorThatWrapsEOFQuotesNoSecret(t *testing.T) {
+	c := newClient(t, "http://127.0.0.1:1", WithHTTPClient(&http.Client{
+		Transport: eofQuotingTransport{},
+	}))
+
+	got, err := download(t, c, "http://assets.example/f")
+	if got != "{" || !errors.Is(err, io.EOF) {
+		t.Fatalf("Download() = %q, %v, want one byte and an error matching io.EOF", got, err)
+	}
+
+	if text := fmt.Sprintf("%v %+v %#v", err, err, err); strings.Contains(text, "SECRET") {
+		t.Errorf("the error holds the secret: %s", text)
+	}
+
+	if want := "read the body: EOF"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("error = %q, want the suffix %q", err, want)
+	}
+}
+
+// eofQuotingTransport answers 200 with a body of one byte, whose next read fails with an error that
+// quotes a signed URL and wraps io.EOF.
+type eofQuotingTransport struct{}
+
+func (eofQuotingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	failure := fmt.Errorf("reading %s?sig=SECRET: %w", r.URL, io.EOF)
+	body := io.MultiReader(strings.NewReader("{"), iotest.ErrReader(failure))
+
+	return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{}, Body: io.NopCloser(body), Request: r}, nil
 }
 
 func TestTheErrorOfABodyQuotesNothingTheServerSent(t *testing.T) {

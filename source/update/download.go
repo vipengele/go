@@ -80,9 +80,15 @@ func WithProgress(fn func(done, total int64)) DownloadOption {
 // [*AssetNotFoundError] for sel's Tag and the requested asset's name: the URL was constructed,
 // and the asset is not there. The Body of the [*StatusError] is empty when the request was
 // redirected. An expired deadline is a [*TimeoutError], and a cancelled ctx an
-// error matching [context.Canceled]. The error of a failed request names the asset's URL and never
-// the one it was redirected to, whose query can be a credential. A refusal by the HTTPClient's
-// CheckRedirect is found with [errors.As], and its text is cut at the first "?" or "#".
+// error matching [context.Canceled].
+//
+// The query of the URL a request is redirected to can be a credential. The userinfo of a redirect's
+// target is dropped before the HTTPClient's CheckRedirect sees it, and no Referer is sent to it. The
+// error of a failed request names the asset's URL. One from before any response arrived keeps its
+// text and chain, and so does one reading a body that was not redirected. Any other keeps only a text
+// known to quote no URL. The exception is a refusal by the HTTPClient's CheckRedirect: it is found
+// with [errors.As], and its text, cut at the first "?" or "#", can name the host and path redirected
+// to, never userinfo, a query or a fragment.
 func (c Config) Download(ctx context.Context, sel Selection, opts ...DownloadOption) (*Archive, error) {
 	r, err := c.resolve()
 	if err != nil {
@@ -291,20 +297,32 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 		return fmt.Errorf("update: GET %s: %w", asset.URL, err)
 	}
 
-	resp, err := r.downloadClient().Do(req)
+	client, answered := r.downloadClient()
+
+	resp, err := client.Do(req)
 	if err != nil {
+		// A signed URL comes from a response, so an error from before the first one quotes none.
+		if !*answered {
+			return classifyError(asset.URL, err)
+		}
+
 		return classifyError(asset.URL, fmt.Errorf("update: GET %s: %w", asset.URL, withoutRedirectURL(err)))
 	}
 	defer drainAndClose(resp.Body)
 
+	// A response that names no request may be the answer to a redirected one.
+	redirected := resp.Request == nil || resp.Request.Response != nil
+
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		resp.Body = &assetBody{resp.Body}
+		if redirected {
+			resp.Body = &assetBody{resp.Body}
+		}
 
 		return classifyError(asset.URL, read(resp))
 	case resp.StatusCode == http.StatusNotFound && sel.Located:
 		return &AssetNotFoundError{Tag: sel.Tag, Name: asset.Name}
-	case resp.StatusCode/100 == 3 || resp.Request == nil || resp.Request.Response != nil:
+	case resp.StatusCode/100 == 3 || redirected:
 		// A redirect left unfollowed can quote its target in its body, and the host a request is
 		// redirected to can quote the signed URL in its answer.
 		return newStatusError(asset.URL, resp.StatusCode, "")
@@ -315,11 +333,24 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 
 // downloadClient returns the client the asset requests go through: a shallow copy of the resolved
 // HTTPClient whose CheckRedirect marks a refusal as a [*redirectRefusedError], which tells it from
-// an error that can quote the signed URL. The HTTPClient is never modified.
-func (r Config) downloadClient() *http.Client {
+// an error that can quote the signed URL. The flag it returns is set once a response has arrived. The
+// HTTPClient is never modified.
+func (r Config) downloadClient() (*http.Client, *bool) {
+	base := r.HTTPClient.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+
+	transport := &answeredTransport{base: base}
 	next := r.HTTPClient.CheckRedirect
 	client := *r.HTTPClient
+	client.Transport = transport
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// It holds the query of the hop before.
+		req.Header.Del("Referer")
+		// net/http sends userinfo as an Authorization header, and a refusal can quote it.
+		req.URL.User = nil
+
 		err := askRedirectRule(next, req, via)
 		// http.Client compares with ==, so an error wrapping ErrUseLastResponse is a refusal.
 		if err == nil || err == http.ErrUseLastResponse {
@@ -329,7 +360,24 @@ func (r Config) downloadClient() *http.Client {
 		return &redirectRefusedError{err}
 	}
 
-	return &client
+	return &client, &transport.answered
+}
+
+// answeredTransport forwards every request to base and sets answered once base returns a response. A
+// flag set in CheckRedirect would miss a Location that does not parse, which fails before it.
+type answeredTransport struct {
+	base     http.RoundTripper
+	answered bool
+}
+
+// RoundTrip implements [http.RoundTripper].
+func (t *answeredTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err == nil {
+		t.answered = true
+	}
+
+	return resp, err
 }
 
 // redirectRefusedError is a refusal to follow a redirect, by the caller's CheckRedirect or by the
@@ -338,8 +386,8 @@ type redirectRefusedError struct {
 	error
 }
 
-// assetBody is the body of an asset's response. An error reading it can quote the signed URL the
-// request was redirected to, so each but io.EOF goes through [withoutRedirectURL].
+// assetBody is the body of the response to a redirected request. An error reading it can quote the
+// signed URL the request was redirected to, so each but io.EOF goes through [withoutRedirectURL].
 type assetBody struct {
 	io.ReadCloser
 }
@@ -354,11 +402,12 @@ func (b *assetBody) Read(p []byte) (int, error) {
 	return n, withoutRedirectURL(err)
 }
 
-// requestError stands in for an error of [http.Client.Do] or of reading a response body, whose text
-// and chain can hold the signed URL an asset request is redirected to. It matches with errors.Is
-// what that error matches, and unwraps to nothing, so that errors.As finds no [*url.Error]: only the
-// refusal of a redirect is searched, through as, which is nil for any other error. The error is
-// reached through functions, which no formatting verb or reflecting logger looks into.
+// requestError stands in for an error of [http.Client.Do] after a first response, or of reading the
+// body of a redirected one, whose text and chain can hold the signed URL an asset request is
+// redirected to. It matches with errors.Is what that error matches, and unwraps to nothing, so that
+// errors.As finds no [*url.Error]: only the refusal of a redirect is searched, through as, which is
+// nil for any other error. The error is reached through functions, which no formatting verb or
+// reflecting logger looks into.
 type requestError struct {
 	text    string
 	timeout bool
@@ -385,8 +434,9 @@ func (e *requestError) Timeout() bool { return e.timeout }
 
 func (e *requestError) Temporary() bool { return e.timeout }
 
-// withoutRedirectURL returns the error to report for err, the failure of a request or of reading its
-// response, with no query or fragment of a URL the request was redirected to in its text or its chain.
+// withoutRedirectURL returns the error to report for err, the failure of a request that a response has
+// answered or of reading a redirected response, with no userinfo, query or fragment of a URL the
+// request was redirected to in its text or its chain.
 func withoutRedirectURL(err error) error {
 	var refused *redirectRefusedError
 

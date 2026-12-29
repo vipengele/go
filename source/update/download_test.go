@@ -678,6 +678,140 @@ func TestDownloadRedirectRefusedByTheCaller(t *testing.T) {
 	}
 }
 
+func TestDownloadRefusalHoldsNoUserinfo(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t"
+
+	var f *fakeAssets
+	f = newFakeRelease(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		redirectHandler(strings.Replace(f.url("/signed"), "://", "://user:"+secret+"@", 1))(w, r)
+	})
+	cfg := f.config(t, t.TempDir())
+	cfg.HTTPClient.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		return &refusedRedirectError{location: r.URL.String()}
+	}
+
+	err := downloadError(t, cfg, f.selection())
+	assertNoSecret(t, err, secret)
+	if want := "update: GET " + f.url(dlArchivePath) + ": policy refuses " + f.url("/signed"); err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+}
+
+// The second server is reached through a Location that holds userinfo, from a URL that holds a query.
+func TestDownloadSendsNoCredentialOfARedirect(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t"
+
+	headers := make(chan http.Header, 1)
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Clone()
+		serveBody(dlContent)(w, r)
+	}))
+	t.Cleanup(second.Close)
+
+	f := newFakeAssets(t, map[string]http.HandlerFunc{
+		dlChecksumsPath: serveBody(dlChecksums()),
+		dlArchivePath:   redirectHandler("/signed?sig=" + secret),
+		"/signed":       redirectHandler(strings.Replace(second.URL, "://", "://user:"+secret+"@", 1) + "/asset"),
+	})
+	cfg := f.config(t, t.TempDir())
+	cfg.HTTPClient = &http.Client{}
+
+	a, err := cfg.Download(context.Background(), f.selection())
+	if err != nil {
+		t.Fatalf("Download() error = %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	got := <-headers
+	for _, name := range []string{"Referer", "Authorization"} {
+		if values := got.Values(name); len(values) != 0 {
+			t.Errorf("%s = %q, want none", name, values)
+		}
+	}
+	if cfg.HTTPClient.Transport != nil {
+		t.Error("Download set Transport on the caller's client")
+	}
+}
+
+// typedCause is an error of a Transport that a caller finds with errors.As.
+type typedCause struct{ text string }
+
+func (e *typedCause) Error() string { return e.text }
+
+func TestDownloadErrorBeforeAResponseKeepsItsCause(t *testing.T) {
+	t.Parallel()
+
+	for _, cause := range []error{
+		errors.New("Proxy Authentication Required"),
+		&typedCause{"Proxy Authentication Required"},
+	} {
+		f := newFakeRelease(t, nil, nil)
+		cfg := f.config(t, t.TempDir())
+		cfg.HTTPClient = &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			return nil, cause
+		})}
+
+		err := downloadError(t, cfg, f.selection())
+		if want := `Get "` + f.url(dlChecksumsPath) + `": Proxy Authentication Required`; err.Error() != want {
+			t.Errorf("err = %q, want %q", err, want)
+		}
+		if !errors.Is(err, cause) {
+			t.Errorf("errors.Is(%v, the cause) = false, want true", err)
+		}
+		var typed *typedCause
+		if _, want := cause.(*typedCause); errors.As(err, &typed) != want {
+			t.Errorf("errors.As(%v) found a *typedCause = %t, want %t", err, !want, want)
+		}
+	}
+}
+
+func TestDownloadBodyErrorKeepsItsCauseUnlessRedirected(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// noRequest has the Transport leave the Request of its response nil.
+		noRequest bool
+		wantText  string
+		wantTyped bool
+	}{
+		{name: "not redirected", wantText: "reset by the proxy", wantTyped: true},
+		{name: "response without its request", noRequest: true, wantText: "the request failed; its cause is withheld because its text can quote a signed URL"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeRelease(t, nil, nil)
+			cfg := f.config(t, t.TempDir())
+			cfg.HTTPClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				resp := &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: failingBody{&typedCause{"reset by the proxy"}}, Request: r}
+				if tc.noRequest {
+					resp.Request = nil
+				}
+
+				return resp, nil
+			})}
+
+			err := downloadError(t, cfg, f.selection())
+			if want := "update: GET " + f.url(dlChecksumsPath) + ": reading checksums: " + tc.wantText; err.Error() != want {
+				t.Errorf("err = %q, want %q", err, want)
+			}
+			var typed *typedCause
+			if got := errors.As(err, &typed); got != tc.wantTyped {
+				t.Errorf("errors.As(%v) found a *typedCause = %t, want %t", err, got, tc.wantTyped)
+			}
+		})
+	}
+}
+
 func TestDownloadCutsARefusalThatStartsWithAQuery(t *testing.T) {
 	t.Parallel()
 

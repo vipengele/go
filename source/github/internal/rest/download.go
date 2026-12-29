@@ -195,7 +195,8 @@ type failingReader struct {
 
 func (f *failingReader) Read(p []byte) (int, error) {
 	n, err := f.r.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
+	// io.Copy ends on io.EOF itself alone, and an error wrapping it can quote the URL.
+	if err != nil && err != io.EOF {
 		f.err = err
 	}
 
