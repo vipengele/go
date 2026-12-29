@@ -28,6 +28,7 @@ linters:
           allow:
             - $gostd
             - go.vipengele.org/github$
+            - go.vipengele.org/github/app$
             - go.vipengele.org/github/internal/rest$
             - go.vipengele.org/httpclient$
             - go.vipengele.org/httpclient/httpclienttest$

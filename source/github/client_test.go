@@ -35,6 +35,14 @@ func TestBothClientTypesBuildWithDefaults(t *testing.T) {
 	if c, err := NewClient("tool", Token("")); err != nil || c == nil {
 		t.Errorf("NewClient() = %v, %v", c, err)
 	}
+
+	if c, err := NewReadClient("tool", secret); err != nil || c == nil {
+		t.Errorf("NewReadClient() with a token = %v, %v", c, err)
+	}
+
+	if c, err := NewClient("tool", Token(secret)); err != nil || c == nil {
+		t.Errorf("NewClient() with a token = %v, %v", c, err)
+	}
 }
 
 func TestAnEmptyUserAgentIsAnError(t *testing.T) {
@@ -57,21 +65,6 @@ func TestTheEmptyTokenHasNoFilter(t *testing.T) {
 	filter, err := Token("").Filter("https://api.github.com")
 	if filter != nil || err != nil {
 		t.Errorf("Filter() = %v, %v, want nil, nil", filter, err)
-	}
-}
-
-func TestANonEmptyTokenIsRefusedWithoutBeingQuoted(t *testing.T) {
-	_, readErr := NewReadClient("tool", secret)
-	_, writeErr := NewClient("tool", Token(secret))
-
-	for _, err := range []error{readErr, writeErr} {
-		if err == nil {
-			t.Fatal("a client was built with a token")
-		}
-
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("the error quotes the token: %v", err)
-		}
 	}
 }
 

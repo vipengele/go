@@ -21,8 +21,9 @@ daemon serves HTTP through, listens; `httpclient`, `github`, `update`, `filestor
 
 1. What an application runs: the binary `update` installs, and the module versions tagged here.
 2. A tool's minisign signing key, while `release-tool.yml` holds it (ADR-0089).
-3. The credentials an application hands to a library: GitHub tokens, bearer tokens, OAuth client
-   secrets, S3 keys, database URLs, provider API keys and collector headers.
+3. The credentials an application hands to a library: GitHub tokens, GitHub App private keys, bearer
+   tokens, OAuth client secrets, S3 keys, database URLs, provider API keys and collector headers. With
+   them, the JWTs and installation tokens `github/app` makes from an App's key.
 4. Who a request runs as: the Principal in the security context (ADR-0095).
 5. The personal data and secrets that pass through log records, spans and captured bodies.
 
@@ -53,7 +54,7 @@ wrote it.
 | An HTTP request | `httpserver` | the fixed chain: host and origin checks, then authentication, then the body limit (ADR-0084) |
 | A request path that skips authentication | `httpserver/auth.go` | with listed paths, only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084); a handler whose `ServerConfigurer` returns an `Unauthenticated` predicate decides alone, on the path as sent, and has to match exactly as it routes (ADR-0067) |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` | `httpserver/requestid.go` | well-formed values only, and only as labels: they never decide access (ADRs 0056 and 0064) |
-| A redirect | `httpclient`, `update/githubauth.go`, `github/internal/rest/redirect.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect`. `github` refuses a redirect off the origin (scheme, host and port) of the request, a caller's own `http.Client` included, and follows none that changes the method; its `Token` serves only the anonymous `Token("")`, and a caller's `Credential` is bound by contract to send to the API origin alone |
+| A redirect | `httpclient`, `update/githubauth.go`, `github/internal/rest/redirect.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect`. `github` refuses a redirect off the origin (scheme, host and port) of the request, a caller's own `http.Client` included, and follows none that changes the method; its `Token`, an App's JWT and an installation token are sent to the API origin alone, and a caller's own `Credential` is bound by contract to do the same |
 | A response body | `httpclient`, `github`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does; `github` caps a success body at 32 MiB unless `WithMaxResponseBytes` sets another cap, and reads at most 64 KiB of an error body |
 | A file name from a bucket | `filestore/disk.go` | the disk copy is named by a hash, so the name never becomes a path (ADR-0061) |
 | Names and values in a service definition | `daemon/service` | validated, then escaped for systemd or launchd; programs start from an argument list, never a shell |
@@ -108,6 +109,21 @@ wrote it.
   context with no security context grants nothing (ADR-0095).
 - **Serving HTTP**: `httpserver.New`, whose middleware order cannot be changed (ADR-0084).
 - **Calling out**: `httpclient`, for the redirect policy and the size caps.
+- **GitHub credentials** (ADR-0101):
+  - A token or JWT reaches the API origin alone, through the Filter of `github/internal/rest/bearer.go`.
+    An installation token is held in memory by `httpclient.OAuth2`, bound to that origin
+    (`github/app/installation.go`). A rejected credential is never followed by an anonymous request.
+  - A client with a credential is refused on an `http` API URL, unless the host is `localhost` or a loopback
+    IP address (`github/internal/rest/client.go`).
+  - An App's private key is held in memory, parsed, and signs a JWT for each request the App sends as
+    itself (`github/app/app.go`, `github/app/jwt.go`). `github/app` reads no file and no environment
+    variable, and an error about a key quotes none of it.
+  - `Token`, `App` and `Installation` format and marshal as a placeholder (`github/credential.go`, which
+    names the cases where a `Token` is written all the same; `github/app/app.go`).
+  - `github` never imports `github/app`, so an import graph proves that a package cannot reach the key:
+    `depguard` in `github/.golangci.yml` and `github/deps_test.go`.
+  - Narrowing an installation token never silently widens it: an empty list of repositories or map of
+    permissions is refused, not sent as everything the installation has (`github/app/installation.go`).
 - **Files**: `cli/state` writes atomically with mode 0600; `cli/spec/paths` creates directories with 0700.
 - **Signatures**: `update/internal/minisign`.
 

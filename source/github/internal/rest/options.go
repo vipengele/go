@@ -42,6 +42,10 @@ func defaultOptions() options {
 // WithAPIURL sets the URL request paths are appended to, https://api.github.com by default. The URL
 // of a GitHub Enterprise Server carries a path, such as https://github.example.com/api/v3. An empty
 // apiURL keeps the default.
+//
+// An http URL would send a credential unencrypted, for anyone on the network path to read. A client with
+// one is refused with a *httpclient.ConfigError, unless the host is localhost or a loopback IP address,
+// as of a server in a test.
 func WithAPIURL(apiURL string) Option {
 	return func(o *options) {
 		if apiURL != "" {
@@ -88,7 +92,9 @@ func WithTimeout(d time.Duration) Option {
 
 // WithRateLimitCeiling sets how long one call may wait, all its waits together, for a rate limit to
 // end or for the time a Retry-After names, one minute by default. A call whose next wait would pass
-// d returns its error at once. Zero or less turns waiting off.
+// d returns its error at once. Zero or less turns waiting off: a rate limit returns its error at
+// once, and a read that met a 5xx or a 408 is sent again after the ordinary backoff, whatever its
+// Retry-After.
 func WithRateLimitCeiling(d time.Duration) Option {
 	return func(o *options) {
 		o.rateLimitCeiling = d

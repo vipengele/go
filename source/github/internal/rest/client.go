@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -84,6 +85,11 @@ func APIURL(opts ...Option) string {
 	return resolve(opts).apiURL
 }
 
+// Clock returns the clock a Client built with opts reads.
+func Clock(opts ...Option) clock.Clock {
+	return resolve(opts).clock
+}
+
 func resolve(opts []Option) options {
 	o := defaultOptions()
 	for _, opt := range opts {
@@ -95,10 +101,24 @@ func resolve(opts []Option) options {
 	return o
 }
 
+// unencrypted reports whether a request to apiURL crosses a network over http. It reports false for a
+// URL that does not parse, which httpclient refuses.
+func unencrypted(apiURL string) bool {
+	u, err := url.Parse(apiURL)
+	if err != nil || u.Scheme != "http" || strings.EqualFold(u.Hostname(), "localhost") {
+		return false
+	}
+
+	ip, err := netip.ParseAddr(u.Hostname())
+
+	return err != nil || !ip.IsLoopback()
+}
+
 // New returns a Client that names itself userAgent, which GitHub requires and New refuses empty.
 // credentials is the Filter that authenticates each request; nil sends requests without credentials.
 // Neither the credentials nor the API URL comes from the environment; the proxy does, unless
-// WithHTTPClient sets a Transport.
+// WithHTTPClient sets a Transport. Credentials on an http API URL are a *httpclient.ConfigError, unless
+// its host is localhost or a loopback IP address.
 func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Client, error) {
 	o := resolve(opts)
 
@@ -110,6 +130,11 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		return nil, errors.New("github: the API URL names no origin")
 	case o.maxResponseBytes <= 0:
 		return nil, fmt.Errorf("github: the response cap of %d bytes is not positive", o.maxResponseBytes)
+	case credentials != nil && unencrypted(o.apiURL):
+		return nil, fmt.Errorf("github: %w", &httpclient.ConfigError{
+			Field:  "BaseURL",
+			Reason: "would send the credential unencrypted: http is only for localhost or a loopback IP address",
+		})
 	}
 
 	c := &Client{

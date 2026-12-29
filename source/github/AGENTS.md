@@ -4,6 +4,7 @@
 rules (two client types, the wait a rate limit decides, what a write is sent again after) and
 ADR-0085 the token and ETag rules. Read `doc.go` first. It requires `commons`, `resilience` and
 `httpclient`, each required at a tag and developed through the root `go.work` (ADR-0053).
+The package `app` holds GitHub App authentication and imports `github` and `internal/rest`.
 
 ## Commands (run from `source/github`)
 
@@ -38,5 +39,22 @@ golangci-lint run
 - `depguard` in `.golangci.yml` allows the standard library and the packages it names, each ending in
   `$`: an entry without it matches by prefix, so `go.vipengele.org/github` would admit
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.
-  A second rule denies `github/app` to every file outside `source/github/app`.
+  A second rule denies `github/app` to every file outside `source/github/app`, and `deps_test.go`
+  fails when `github` depends on it.
+- The Installation's OAuth2 Filter is outside the retry Filter: all attempts of a call carry one token,
+  and an error of the token exchange is not retried by the call. The `rest.Bearer` Filter is inside it:
+  each attempt asks for the secret, so an App's JWT is signed after a rate-limit wait, not before.
+- The client that exchanges for an installation token never waits on a rate limit and never carries the
+  Installation's Filter, which would wait on itself.
+- The exchange runs on the context values of the request that started it, except the
+  `httpclient.Attributes`: `httpclient.OAuth2` gives the exchange a set of its own, which its two
+  requests share.
+- A request in the last five minutes of the token held is sent with it at once, and the exchange runs
+  beside it and can outlive it. A request waits, up to the two minutes an exchange has, only when no
+  token is held or the one held has expired or met a 401. A test that sends in those minutes runs in a
+  `synctest` bubble on `inMemory` and calls `synctest.Wait` before it counts exchanges.
+- `app`'s token source keeps the error of an exchange that fails in those five minutes, until the rate
+  limit ends or for 30 seconds, never past the token's expiry: `httpclient.OAuth2` keeps none, and would
+  exchange again beside every call, with no caller seeing the error. A 401 in that time starts no
+  exchange and fails the call with the kept error. No other error is kept.
 - `.toleo.yaml` excludes the project from releases, so no tag is cut for it.

@@ -14,6 +14,14 @@
 // whom to trust, comparing ids: GitHub can spell one account's login differently
 // between reads.
 //
+// A client authenticates with a Token or with an app Installation. Either
+// credential is sent to the origin of the API URL, its scheme, host and port,
+// and to no other. With a credential, an http API URL is refused unless its host
+// is localhost or a loopback IP address. A rejected credential is a
+// *TokenRejectedError, and the call is never sent again without one. App
+// authentication, which holds a private key, is the package
+// go.vipengele.org/github/app, which this package never imports.
+//
 // A list or a paged query is read to its end or fails: with a *PageLimitError
 // past its page limit, with an *IncompleteListError when a list does not hold
 // as many items as its total_count says, or when its pages differ in a field
