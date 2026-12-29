@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.vipengele.org/httpclient"
+	"go.vipengele.org/resilience"
 )
 
 func download(t *testing.T, c *Client, rawURL string) (string, error) {
@@ -154,19 +155,33 @@ func TestTheErrorOfARequestKeepsTheTextOfAKnownCause(t *testing.T) {
 		cause error
 		want  string
 	}{
-		"a network error":  {&net.OpError{Op: "dial", Net: "tcp", Err: refusal}, "dial tcp: not this one"},
-		"a certificate":    {&tls.CertificateVerificationError{Err: refusal}, "tls: failed to verify certificate: not this one"},
-		"a closed stream":  {io.EOF, "EOF"},
-		"a cancellation":   {context.Canceled, "context canceled"},
-		"a caller refusal": {&redirectRefusedError{err: fmt.Errorf("https://a.example/f?sig=ghp_query: %w", refusal)}, "https://a.example/f"},
-		"a plain answer":   {http.ErrSchemeMismatch, "http: server gave HTTP response to HTTPS client"},
-		"a timeout":        {&url.Error{Op: "Get", URL: "https://a.example/f?sig=ghp_query", Err: timeoutError{}}, "the request timed out"},
-		"an unknown cause": {refusal, "the request failed; its cause is withheld because its text can quote a signed URL"},
+		"a network error":                 {&net.OpError{Op: "dial", Net: "tcp", Err: refusal}, "dial tcp: not this one"},
+		"a certificate":                   {&tls.CertificateVerificationError{Err: refusal}, "tls: failed to verify certificate: not this one"},
+		"a closed stream":                 {io.EOF, "EOF"},
+		"a cancellation":                  {context.Canceled, "context canceled"},
+		"a caller refusal":                {&redirectRefusedError{err: fmt.Errorf("https://a.example/f?sig=ghp_query: %w", refusal)}, "https://a.example/f"},
+		"a refusal that is a query alone": {&redirectRefusedError{err: fmt.Errorf("?sig=ghp_query: %w", refusal)}, ""},
+		"a plain answer":                  {http.ErrSchemeMismatch, "http: server gave HTTP response to HTTPS client"},
+		"a timeout":                       {&url.Error{Op: "Get", URL: "https://a.example/f?sig=ghp_query", Err: timeoutError{}}, "the request timed out"},
+		"an unknown cause":                {refusal, "the request failed; its cause is withheld because its text can quote a signed URL"},
 	} {
 		got := withoutQueries(&url.Error{Op: "Get", URL: "https://a.example", Err: tt.cause})
 		if got.Error() != tt.want || !errors.Is(got, tt.cause) {
 			t.Errorf("%s: withoutQueries() = %v, want %q", name, got, tt.want)
 		}
+	}
+}
+
+// A wait that outlasts the Timeout of a download ends it with the refusal of the Timeout.
+func TestADownloadPastItsTimeoutReportsTheRefusal(t *testing.T) {
+	s := newServer(t, answer(503, "", "Retry-After", "3"), answer(200, "file"))
+	c := newClient(t, "http://127.0.0.1:1", WithClock(newSleepClock()))
+
+	_, err := c.Download(t.Context(), s.URL, io.Discard, DownloadOptions{MaxBytes: 1000, Timeout: time.Second})
+
+	var refusal *resilience.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != resilience.ReasonTimeout {
+		t.Errorf("Download() error = %v, want the refusal of the timeout", err)
 	}
 }
 

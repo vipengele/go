@@ -158,25 +158,27 @@ func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.W
 	return n, false, nil
 }
 
-// classifyDownload settles what an attempt of a download comes to. Of the body of a 200 it reads one
-// byte, so that a body lost before it counts as a lost connection. It reads no other body: an answer of
-// the host of an asset can quote the signed URL.
+// classifyDownload settles what an attempt of a download comes to, as decideDownload does.
 func (c *Client) classifyDownload(o httpclient.RetryOutcome) (httpclient.RetryDecision, bool) {
-	call := o.Request.Context().Value(callKey{}).(*call)
+	return c.decideDownload(o, o.Request.Context().Value(callKey{}).(*call)), true
+}
 
+// decideDownload reads one byte of the body of a 200, so that a body lost before it counts as a lost
+// connection. It reads no other body: an answer of the host of an asset can quote the signed URL.
+func (c *Client) decideDownload(o httpclient.RetryOutcome, call *call) httpclient.RetryDecision {
 	if o.Err != nil {
 		var refused *redirectRefusedError
 		if errors.As(o.Err, &refused) {
-			return httpclient.DoNotRetry(), true
+			return httpclient.DoNotRetry()
 		}
 
-		return call.retryRead(), true
+		return call.retryRead()
 	}
 
 	if o.Response.StatusCode != http.StatusOK {
 		status := newStatusError(call.method, call.path, o.Response.StatusCode, nil)
 
-		return c.refused(call, status, o.Response.Header, c.clock.Now()), true
+		return c.refused(call, status, o.Response.Header, c.clock.Now())
 	}
 
 	call.err = nil
@@ -184,10 +186,10 @@ func (c *Client) classifyDownload(o httpclient.RetryOutcome) (httpclient.RetryDe
 	if _, err := o.Body(1); err != nil {
 		call.err = call.failed(bodyError(err))
 
-		return call.retryRead(), true
+		return call.retryRead()
 	}
 
-	return httpclient.DoNotRetry(), true
+	return httpclient.DoNotRetry()
 }
 
 // A failingReader keeps the error that ended the reading of r, io.EOF aside, which tells it from an
@@ -273,39 +275,39 @@ func withoutQueries(err error) error {
 		return newDownloadError(text, err)
 	}
 
-	if text, ok := unquotingCause(err); ok {
+	if text := unquotingCause(err); text != "" {
 		return newDownloadError(text, err)
 	}
 
 	return newDownloadError("the request failed; its cause is withheld because its text can quote a signed URL", err)
 }
 
-// unquotingCause returns a text for the cause of err that quotes nothing of a Location, and whether err
-// has a cause that such a text is known for.
-func unquotingCause(err error) (string, bool) {
+// unquotingCause returns a text for the cause of err that quotes nothing of a Location, or nothing when
+// no such text is known for the cause.
+func unquotingCause(err error) string {
 	var network *net.OpError
 	if errors.As(err, &network) {
-		return network.Error(), true
+		return network.Error()
 	}
 
 	var certificate *tls.CertificateVerificationError
 	if errors.As(err, &certificate) {
-		return certificate.Error(), true
+		return certificate.Error()
 	}
 
 	for _, known := range []error{io.ErrUnexpectedEOF, io.EOF, context.DeadlineExceeded, context.Canceled, http.ErrSchemeMismatch} {
 		if errors.Is(err, known) {
-			return known.Error(), true
+			return known.Error()
 		}
 	}
 
 	// A *url.Error is a net.Error and its text quotes the URL, so the text of a timeout is not used.
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		return "the request timed out", true
+		return "the request timed out"
 	}
 
-	return "", false
+	return ""
 }
 
 // bodyError returns the error to report for err, the failure of a read of a body. The text of such an
@@ -316,7 +318,7 @@ func bodyError(err error) error {
 		return tooLarge
 	}
 
-	if text, ok := unquotingCause(err); ok {
+	if text := unquotingCause(err); text != "" {
 		return newDownloadError("read the body: "+text, err)
 	}
 
