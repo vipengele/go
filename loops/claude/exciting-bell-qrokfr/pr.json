@@ -275,7 +275,7 @@
       "category": "correctness",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/github/releases.go:62-74",
@@ -325,7 +325,7 @@
       "category": "correctness",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/web.go:48-56",
@@ -403,16 +403,314 @@
       "path": "source/github/internal/rest/web.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "a888634f2fe1cf2c754ed3dcb04c1a4c1a0fb70e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/releases_web.go:38",
+        "source/github/releases_web.go:46",
+        "source/github/internal/rest/web.go:75-83",
+        "source/httpclient/engine.go:185-192"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A caller builds NewReadClient(\"tool\", \"\", WithHTTPClient(&http.Client{Transport: rt})), where rt is a stub, replay or caching RoundTripper that returns &http.Response{StatusCode: 302, Header: {\"Location\": {\"https://github.com/o/r/releases/tag/v1\"}}, Body: http.NoBody} with no Request. The caller then calls LatestReleaseTag(ctx, \"o\", \"r\"). newPageEngine (source/github/internal/rest/web.go) keeps that Transport, and noFollow returns the 302 as it is. resp.Location() accepts a nil Request and succeeds, so resp.Request.URL is a nil pointer dereference and the process panics. The entry point is the public WithHTTPClient option at source/github/options.go:54. The test Transport `recording` sets Request: req explicitly, so no test covers this. I found no in-tree caller with such a Transport.",
+        "fingerprint": "d6ee0aa06caa",
+        "issue": "LatestReleaseTag dereferences resp.Request.URL without checking that resp.Request is set. The response comes from the RoundTripper of the caller's WithHTTPClient client. net/http's own Transport fills Response.Request, but http.Client does not fill it for another RoundTripper, and the RoundTripper contract does not require it. With such a Transport, a public method that returns an error panics the calling process instead. The rest of the repository treats the field as optional: httpclient/oauth2.go:317 and update/github.go:576 check it for nil. The one step I could not confirm against the standard library source is that http.Client leaves the field unset.",
+        "origin": "introduced",
+        "path": "source/github/releases_web.go",
+        "reviewed_head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+        "roots": [
+          5081721014
+        ],
+        "severity": "RED",
+        "start_line": 46
+      },
+      "fingerprint": "d6ee0aa06caa",
+      "fix_files": [
+        "source/github/internal/rest/web.go",
+        "source/github/releases_web_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 46,
+      "loses": "An application that passes a stub, replay or caching Transport through the public WithHTTPClient option: LatestReleaseTag panics and can end its process, where it promises an error or a tag.",
+      "needs": [
+        {
+          "condition": "The caller's Transport returns a response without setting Response.Request, which net/http's own Transport always sets",
+          "line": "source/github/releases_web.go:38"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/github/releases_web.go",
+      "reachable_by": "source/github/options.go:54",
+      "reason": "Confirmed. net/http's client.go only reads resp.Request and never sets it, and httpclient's Engine returns client.Do's response as it is (source/httpclient/engine.go:185-192). A RoundTripper that leaves Response.Request unset therefore reaches the dereferences at source/github/releases_web.go:38 and :46. Response.Location tolerates a nil Request, so an absolute Location gets past line 33 and the call panics. The fix is one line with no downside.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestLatestReleaseTagNeedsNoRequestOnTheResponse",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:52-54",
+        "source/github/credential.go:11-17",
+        ".toleo.yaml:6-7",
+        "source/github/download_test.go:155",
+        "source/github/download_test.go:297",
+        "source/github/download_test.go:428",
+        "source/github/releases_web_test.go:205",
+        "source/github/releases_web_test.go:259",
+        "source/github/releases_web_test.go:279"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "failure_scenario": "An application authenticates by passing WithHTTPClient an http.Client whose Transport sets Authorization on every request, as an oauth2-style Transport does. With API calls only, the token reaches just the API origin. The application then calls Download with an Asset's DownloadURL. newDownloadEngine (source/github/internal/rest/download.go) copies the client with its Transport, and checkDownloadRedirect follows the redirect to another host. The policy strips credential headers from the redirected request, but the Transport adds the token again beneath it on every hop. The GitHub token therefore reaches github.com and the asset storage host, or any host the URL redirects to, with no error and no log record. The same happens on the web host with LatestReleaseTag. The input is set by the application at source/github/options.go:54. I found no in-tree caller that passes a credential-adding Transport.",
+        "fingerprint": "952582904f7e",
+        "issue": "The change loosens the threat model's redirect rule, so the owner should confirm it. The base row says `github` refuses a redirect off the origin of the request, a caller's own http.Client included, so whatever a WithHTTPClient Transport added stayed on the API origin. LatestReleaseTag and Download now send through that same Transport to the web host and to any redirect host. The only thing stopping a leak is a new documentation sentence that the Transport `must add no credential`. Nothing detects or fails a client that breaks it, so the leak is silent. The application chooses the Transport and already holds the token, hence AMBER. The question is whether web pages and downloads should share the API client's Transport at all.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+        "roots": [
+          5081721020
+        ],
+        "severity": "AMBER",
+        "start_line": 56
+      },
+      "fingerprint": "952582904f7e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 56,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched the repository for every use of WithHTTPClient and every file naming go.vipengele.org/github. Outside the module only README.md names it, and inside it the option is called only by tests, none of which passes a Transport that adds a credential. No example or document shows one: the option says the Transport must add no credential and that a caller authenticates with a Credential. The project is excluded from releases, so no tagged version exists whose users could rely on the earlier origin-only behaviour. Reaching the scenario takes an application that breaks the stated contract.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The mechanism is real: a Transport that adds a credential would send it to the web and asset hosts. Nothing in the code as it ships supplies such a Transport, and the option's contract forbids it and names Credential as the way to authenticate. The approved item requires downloads to go through the caller's client, and its Transport carries the proxy and TLS settings, so dropping it is not a small fix without a downside: it would remove required behaviour. The owner's confirmation of the threat model wording is given by merging the change; this decision does not rest on that document.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-error",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/download.go:287-290",
+        "source/update/errors.go:460-476"
+      ],
+      "finding": {
+        "category": "security:secret-in-error",
+        "failure_scenario": "A tool built on update calls Config.Download for a release asset. source/update/download.go:287 runs r.HTTPClient.Do(req), and GitHub answers 302 with a signed asset URL. The connection to the asset host then fails, for example by a reset or a TLS failure. net/http returns a *url.Error whose URL is that of the failed hop, signature query included. classifyError (source/update/errors.go:475) returns it unchanged, or wraps it in a TimeoutError for a timeout, so an application that prints or logs the update error writes the signed credential.",
+        "fingerprint": "7fd48eeb847c",
+        "issue": "The edit classifies the signed URL GitHub redirects a download to as a secret that must not appear in a log or an error, for every library, but it names only github's Download as handling it. The repository's other GitHub downloader, update's Config.Download, follows the same redirect and returns net/http's *url.Error unchanged, and that error quotes the signed URL with its query. The threat model now states a rule that shipped code breaks, and it reads as if the case were covered. The signed URL is short-lived, and whoever reads the application's log or error output gains the use of it.",
+        "origin": "preexisting",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+        "roots": [
+          5081721022
+        ],
+        "severity": "AMBER",
+        "start_line": 83
+      },
+      "fingerprint": "7fd48eeb847c",
+      "fix_files": [
+        "source/update/download.go",
+        "source/update/download_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "vipengele/go#881",
+      "line": 83,
+      "loses": "The user of a tool built on update: the signed asset URL, a short-lived credential, is written to the tool's error output or logs, where whoever reads them can use it until it expires. For a public release asset the gain is small.",
+      "needs": [
+        {
+          "condition": "The request to the redirected asset host fails or is cut off before its response headers arrive",
+          "line": "source/update/download.go:288"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/update/updatecmd/updatecmd.go:272",
+      "reason": "The leak is in update's download, which this change does not touch and the backlog item puts outside its scope.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:credential-leak",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:52-54",
+        "source/github/credential.go:11-17",
+        "source/github/internal/rest/download.go:58-62",
+        "source/github/internal/rest/web.go:52-56",
+        ".toleo.yaml:6-7",
+        "source/github/download_test.go:155",
+        "source/github/download_test.go:297",
+        "source/github/download_test.go:428",
+        "source/github/releases_web_test.go:205",
+        "source/github/releases_web_test.go:259",
+        "source/github/releases_web_test.go:279"
+      ],
+      "finding": {
+        "category": "security:credential-leak",
+        "failure_scenario": "An application builds NewReadClient(\"tool\", \"\", WithHTTPClient(oauth2.NewClient(ctx, src))), whose Transport sets 'Authorization: Bearer <token>' on every request it sends. This matters more because the package's Token type refuses a non-empty token (source/github/credential.go:31). The application then calls Download(ctx, asset.DownloadURL, ...). The first hop to github.com carries the token. checkDownloadRedirect follows the redirect to the asset host, or to any other host, and the policy strips Authorization from the redirect request's headers. The Transport adds it again below that point, so the other host receives the live GitHub token. No error or log record reports it. I found no in-tree caller; the entry point is the public API's WithHTTPClient option.",
+        "fingerprint": "7f5d1cd2036c",
+        "issue": "Download (and LatestReleaseTag, through newPageEngine in web.go) sends to hosts other than the API's through the Transport of the caller's WithHTTPClient client. The code clears the Jar because a cookie is a credential, but it keeps a Transport that may add an Authorization header, and nothing checks for one. At the origin base every request of a client stayed on the API origin, because redirects off it are refused, so a token-adding Transport (the common oauth2.Transport idiom) was safe and undocumented as forbidden. The change sends that token to third-party hosts, and only a new doc sentence guards against it. The docs/THREAT_MODEL.md edit loosens the redirect rule to match ('must add no credential'), which the owner should confirm. The misconfiguring party is the importing application, which already holds the token, so this is AMBER. The party that gains is the redirect target host.",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/download.go",
+        "reviewed_head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+        "roots": [
+          5081721027
+        ],
+        "severity": "AMBER",
+        "start_line": 62
+      },
+      "fingerprint": "7f5d1cd2036c",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 62,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched the repository for every use of WithHTTPClient and every importer of go.vipengele.org/github. There is no importer outside the module, and inside it only tests call the option, none with a Transport that adds a credential. No example or document shows an oauth2-style client: the option's documentation says the Transport must add no credential and points to Credential, whose Filter is bound to the API origin. The project is excluded from releases, so no tagged version has users who rely on the earlier behaviour.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/github/internal/rest/download.go",
+      "reachable_by": null,
+      "reason": "Same mechanism as 952582904f7e, filed on the code. newDownloadEngine and newPageEngine keep the caller's Transport, so one that adds Authorization would do so on every hop. Nothing in the code as it ships supplies such a Transport, and the option forbids it. Keeping the Transport is what the approved item asks for, since downloads use the caller's *http.Client and the Transport carries its proxy and TLS settings. No small fix without a downside exists: dropping the Transport removes required behaviour, and code cannot tell whether a RoundTripper adds a header beneath it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "b156177415965829acac18aa91853913afc7fcb0",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/releases.go:68-73",
+        "source/github/internal/rest/page.go:69-72",
+        "source/github/internal/rest/graphql.go:146"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The API, or a GitHub Enterprise Server or proxy configured with WithAPIURL, answers GET /repos/o/r/releases/latest with status 200 and body `null`. Client.Read returns the body, Unmarshal returns nil, and LatestRelease returns &Release{} with no error. The caller, like ExampleReadClient_LatestReleaseTag in source/github/example_test.go, takes release.TagName == \"\" as the latest tag. I found no evidence that GitHub itself sends this answer.",
+        "fingerprint": "1f4de147adbc",
+        "issue": "release() treats a JSON `null` body as a success. json.Unmarshal of null into a struct is a no-op, so LatestRelease and ReleaseByTag return a zero Release and a nil error. The list path in the same change refuses this answer explicitly in decodeArray (\"the answer is null\"). The single-release path fails silently, and the caller goes on with an empty TagName and no assets.",
+        "origin": "introduced",
+        "path": "source/github/releases.go",
+        "reviewed_head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+        "roots": [
+          5081721032
+        ],
+        "severity": "AMBER",
+        "start_line": 73
+      },
+      "fingerprint": "1f4de147adbc",
+      "fix_files": [
+        "source/github/releases.go",
+        "source/github/releases_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 73,
+      "loses": "The caller of LatestRelease or ReleaseByTag: it takes an empty tag and no assets for a real release, with no error to say the answer was unusable.",
+      "needs": [
+        {
+          "condition": "The API server or a proxy in front of it answers 200 with the JSON body null",
+          "line": "source/github/releases.go:69"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/github/releases.go",
+      "reachable_by": "source/github/example_test.go:190",
+      "reason": "Confirmed. json.Unmarshal of null into a struct is a no-op, so release() returns a zero Release and a nil error. The body comes from the network, or from whatever server WithAPIURL names. I found no evidence that GitHub itself sends null, but this is a single unlikely condition, so the contract has it fixed. The fix is a few lines with no downside and matches what the list and GraphQL paths already do.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestANullReleaseIsAnError",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "4cfeec788559",
+      "fix_files": [],
+      "line": 280,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/github/internal/rest/download.go",
+      "reason": "it changes behaviour",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
-    "pass": 2,
-    "review_base": "fe01c2b4fba5ee824de7ece6e3ea254080902c3c",
-    "started": "2026-12-29T04:03:13Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -434,6 +732,33 @@
       "head_before": "fe01c2b4fba5ee824de7ece6e3ea254080902c3c",
       "pass": 1,
       "recorded": "2026-12-29T03:59:07Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "a888634f2fe1cf2c754ed3dcb04c1a4c1a0fb70e",
+        "b156177415965829acac18aa91853913afc7fcb0",
+        "249a98c65999e700849c5645492ac9758784be0b"
+      ],
+      "fingerprints": [
+        "1f4de147adbc",
+        "7f5d1cd2036c",
+        "7fd48eeb847c",
+        "952582904f7e",
+        "d6ee0aa06caa"
+      ],
+      "head_after": "249a98c65999e700849c5645492ac9758784be0b",
+      "head_before": "293da55ca8f4a67baa4925a3dddad0c3b4892b19",
+      "other_commits": [
+        {
+          "commit": "249a98c65999e700849c5645492ac9758784be0b",
+          "reason": "tests for lydite's surviving mutants"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-29T04:13:36Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
