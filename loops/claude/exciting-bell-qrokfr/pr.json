@@ -1074,16 +1074,258 @@
       "path": "source/github/internal/rest/download.go",
       "reason": "it changes behaviour",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:51-58",
+        "source/github/download.go:20-24",
+        ".toleo.yaml:6-7",
+        "source/github/internal/rest/bearer.go:40"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "failure_scenario": "An application built its client with github.WithHTTPClient(&http.Client{Transport: a RoundTripper that sets Authorization}). That was contained while only API-origin requests were sent. It then calls the new Download or LatestReleaseTag. newDownloadEngine and newPageEngine copy the client and keep Transport, so every hop carries the Authorization header, including the redirected storage host. RedirectPolicy's header stripping runs before the Transport and cannot remove it. No in-tree production caller passes such a Transport; the trigger is the documented public API.",
+        "fingerprint": "952582904f7e",
+        "issue": "This edit loosens the redirect rule and moves a trust boundary, so the owner should confirm it (review-notes/threat-model.md). In the base document, `github` refuses every redirect off the request's origin, a caller's own http.Client included, so a WithHTTPClient Transport only ever sent to the API origin. The change sends downloads and web pages to arbitrary hosts through that same Transport, and the only protection is a new sentence of contract. Nothing in code separates or detects a credential-adding Transport, such as an oauth2-style one. The party who sets the Transport is the trusted application, which already holds the token. The failure is silent, though: the token goes to github.com, the asset storage host, or any host a redirect names. The question for the owner is whether to close the gap where it starts, in how the Transport is reused.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "155895604fc8d086a5f0be4af7e92f0781becc91",
+        "roots": [
+          5082180905
+        ],
+        "severity": "AMBER",
+        "start_line": 57
+      },
+      "fingerprint": "952582904f7e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 57,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every WithHTTPClient, LatestReleaseTag and Download call, every Authorization use under source/github, and every go.mod for go.vipengele.org/github. WithHTTPClient of github is called only from tests, none of which was found to pass a Transport that adds a credential; no other module requires github; .toleo.yaml keeps it untagged. No documentation shows a credential-adding Transport: options.go says the Transport must add none. A configuration the code would accept but nobody ships or documents does not reach the scenario.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The scenario needs an application that passes WithHTTPClient a Transport which adds a credential. Nothing in the tree supplies one, and the option's own documentation forbids it and names Credential as the way to authenticate. If somebody wrote one, the code would send the token to other hosts as described, so this rests on reach and not on impossibility. The 'contained before, leaks after upgrading' history has no holder either: github is excluded from releases, and no go.mod in the tree requires it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:credential-leak",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/options.go:51-58",
+        "source/github/download.go:20-24",
+        "source/github/internal/rest/download.go:39-47",
+        ".toleo.yaml:6-7"
+      ],
+      "finding": {
+        "category": "security:credential-leak",
+        "failure_scenario": "An application builds `github.NewReadClient(\"tool\", \"\", github.WithHTTPClient(&http.Client{Transport: &oauth2.Transport{Source: ts}}))`, which at the base sent the token to the API origin only. After upgrading it calls `client.Download(ctx, asset.DownloadURL, w, opts)`. The Transport sets `Authorization: Bearer <token>` on the github.com request, and again on the redirect to the storage host after `CheckRedirect` has deleted credential headers. The third-party host receives the GitHub token, and no error or log record says so. `LatestReleaseTag` sends it to the web host the same way. No caller in the tree passes such a Transport; the entry point is the public `WithHTTPClient` option (source/github/options.go:58).",
+        "fingerprint": "7f5d1cd2036c",
+        "issue": "Downloads, and web pages through `newPageEngine` in web.go, are sent through the `Transport` of the `WithHTTPClient` client. A Transport that adds an Authorization header, the usual Go way to authenticate (`oauth2.Transport`, GitHub App transports), runs beneath the redirect policy and authorizes every hop again, so stripping headers in `checkDownloadRedirect` cannot help. At the base every request through that Transport stayed on the API origin. The change widens where it sends and turns the protection into a sentence of documentation. It also loosens the redirect row of docs/THREAT_MODEL.md, which said `github` refuses a redirect off the origin of the request, \"a caller's own `http.Client` included\": a `Download` is now an exception that follows redirects to any host, and the Transport \"must add no credential\". The owner should confirm both. The application that supplies the Transport is trusted and already holds the token; what is lost is that token, silently, to the web host, the storage host and any other redirect target.",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/download.go",
+        "reviewed_head": "155895604fc8d086a5f0be4af7e92f0781becc91",
+        "roots": [
+          5082180909
+        ],
+        "severity": "AMBER",
+        "start_line": 60
+      },
+      "fingerprint": "7f5d1cd2036c",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 60,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched all callers of WithHTTPClient, Download and LatestReleaseTag, all Authorization uses under source/github, and all go.mod files. The callers are tests and examples, no module requires github, and it has never been open to a release (.toleo.yaml excludes it), so there is no application that upgrades into the leak. The only documentation of the option forbids the Transport the scenario needs.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/internal/rest/download.go",
+      "reachable_by": null,
+      "reason": "The trigger is an oauth2-style Transport handed to WithHTTPClient. Nothing in the tree does that, and the public documentation of both WithHTTPClient and Download says the Transport must add no credential, so it is not a documented use of the API. The supported ways to authenticate (the token argument, Credential) go through a Filter on the API chain, which the download client is built without. The code would leak as described if such a Transport existed; the ground is that nothing reaches it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/download.go:290-292",
+        "source/update/download.go:310-335",
+        "source/update/download.go:339-363"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A tool sets Config.HTTPClient with a CheckRedirect that returns a typed *HostNotAllowedError, and its update command uses errors.As on it to print advice. The asset redirects to a disallowed host, so HTTPClient.Do returns a *url.Error wrapping that type. get wraps it with withoutRedirectURL, and errors.As now returns false. The user sees only 'the request failed; its cause is withheld because its text can quote a signed URL'. A redirect loop with the default client gives the same text in place of 'stopped after 10 redirects'. The entry point is Config.Download through get (source/update/download.go:290-292).",
+        "fingerprint": "6cbde5fb0afe",
+        "issue": "withoutRedirectURL drops the whole error chain and keeps text only for a short list of causes. Refusals that hold no secret are lost: the caller's own CheckRedirect error, net/http's 'stopped after 10 redirects', an unsupported scheme, and a proxy's CONNECT refusal. They all become the same 'the request failed; its cause is withheld' message. errors.As also stops finding any typed cause, such as a caller's typed redirect refusal or *net.DNSError, which it found before the change. The github counterpart keeps the redirect refusals: withoutQueries returns the httpclient redirect types with a bare Location and keeps the caller's refusal text up to the query. update offers none of that, so a failed self-update cannot be diagnosed or handled by type.",
+        "origin": "introduced",
+        "path": "source/update/download.go",
+        "reviewed_head": "155895604fc8d086a5f0be4af7e92f0781becc91",
+        "roots": [
+          5082180914
+        ],
+        "severity": "AMBER",
+        "start_line": 334
+      },
+      "fingerprint": "6cbde5fb0afe",
+      "fix_files": [
+        "source/update/download.go",
+        "source/update/githubauth.go",
+        "source/update/download_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "0e8e9efc1edead4d5d2fd8d7e6779175d5ca5dbd",
+        "fingerprints": [
+          "7fd48eeb847c"
+        ]
+      },
+      "line": 334,
+      "loses": "The author of a tool whose HTTPClient refuses a redirect can no longer handle the refusal by type, and the tool's user is not told why the update failed.",
+      "needs": [
+        {
+          "condition": "The asset's redirect is refused, by the caller's CheckRedirect or by the limit of 10 redirects",
+          "line": "source/update/download.go:290"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/update/download.go",
+      "reachable_by": "source/update/config.go:181",
+      "reason": "withoutRedirectURL replaces every error of HTTPClient.Do with a requestError that has Is but neither As nor Unwrap, and unquotingCause knows no redirect refusal. A caller's CheckRedirect error and net/http's 'stopped after 10 redirects' therefore both become the withheld text, and errors.As cannot find the caller's type. Config.HTTPClient is a public seam used as given, and a CheckRedirect on it is an ordinary use. errors.Is still matches a sentinel, so only the text and typed matching are lost.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestDownloadRedirectRefusedByTheCaller",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-error",
+      "commit": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/update/download.go:296-302",
+        "source/update/github.go:564-567",
+        "source/update/errors.go:71",
+        "source/update/download.go:139-142",
+        "source/update/download.go:230-233"
+      ],
+      "finding": {
+        "category": "security:secret-in-error",
+        "failure_scenario": "A tool calls `Config.Download` (source/update/download.go:82). github.com answers the asset request with a 302 to `https://<storage>/asset?sig=SECRET`. The storage host refuses it with a 403 whose body quotes the request URL or the provided signature, as the change's own github test handler does with `cannot serve %s` and as S3-style SignatureDoesNotMatch bodies do. `r.HTTPClient.Do` returns no error, so `withoutRedirectURL` never runs. `statusError(asset.URL, resp)` copies the body into `StatusError.Body`, and `err.Error()` prints `update: GET <asset>: unexpected status 403: ...sig=SECRET...`, which the tool prints or logs. The new test `TestDownloadErrorHoldsNoRedirectURL` covers only failures of `Do`, so it does not catch this.",
+        "fingerprint": "a0d431d77ded",
+        "issue": "The change makes the signed URL an asset download is redirected to a secret, and scrubs it from the errors of `HTTPClient.Do`. The two other error paths of the same `get` still carry text from the redirected host. A non-200 answer becomes a `*StatusError` holding up to 1 KiB of that host's body, which `StatusError.Error()` prints (source/update/errors.go:71). A failed body read is wrapped raw by `fetchBounded` and `fetchArchive`. The sibling `github` download in this same change treats both as leaks: `decideDownload` reads no error body because \"an answer of the host of an asset can quote the signed URL\", and `bodyError` withholds unknown read errors. `update` therefore breaks the rule the change adds to docs/THREAT_MODEL.md, that the signed URL stays a secret in errors, and the application logs whatever the storage host quotes. The writer of the text is the asset host, which already holds the signature; those who gain are readers of the tool's logs, who do not. The one unconfirmed step is whether the live GitHub storage host quotes the signature in its error body.",
+        "origin": "preexisting",
+        "path": "source/update/download.go",
+        "reviewed_head": "155895604fc8d086a5f0be4af7e92f0781becc91",
+        "roots": [
+          5082181079
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "a0d431d77ded",
+      "fix_files": [
+        "source/update/download.go",
+        "source/update/errors.go",
+        "source/update/download_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "The user of a tool built on update: the signed asset URL, a credential, reaches whoever reads the tool's output or logs.",
+      "needs": [
+        {
+          "condition": "The host the asset is redirected to refuses the signed request, or breaks off its body",
+          "line": "source/update/download.go:301"
+        },
+        {
+          "condition": "That host's answer quotes the signed URL or its signature",
+          "line": "source/update/github.go:565"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/update/download.go",
+      "reachable_by": "source/update/download.go:302",
+      "reason": "After a followed redirect, get passes any other status to statusError, which copies up to 1 KiB of the redirected host's body into StatusError.Body, and Error prints it. fetchBounded and fetchArchive wrap a body read error raw. withoutRedirectURL runs only on errors of Do, so neither path is scrubbed. The body is outside input. Whether GitHub's live storage host quotes the signature is not shown by the code, but nothing here stops it when a host does, and the github download in the same change reads no error body for this reason.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestDownloadUnfollowedRedirectKeepsNoBody",
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "2255d175e45b",
+      "fix_files": [],
+      "line": 84,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/github/internal/rest/web.go",
+      "reason": "it changes behaviour",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "155895604fc8d086a5f0be4af7e92f0781becc91",
-    "pass": 5,
-    "review_base": "0e4b45a853b6156f4320468ebe238e3dfae94595",
-    "started": "2026-12-29T05:14:36Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -1187,6 +1429,24 @@
       "pass": 4,
       "recorded": "2026-12-29T05:07:51Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "cd919fc0efb441f87af4209aa3657ca3fbc3b39a"
+      ],
+      "fingerprints": [
+        "6cbde5fb0afe",
+        "7f5d1cd2036c",
+        "952582904f7e",
+        "a0d431d77ded"
+      ],
+      "head_after": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
+      "head_before": "155895604fc8d086a5f0be4af7e92f0781becc91",
+      "pass": 5,
+      "recorded": "2026-12-29T05:19:36Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
