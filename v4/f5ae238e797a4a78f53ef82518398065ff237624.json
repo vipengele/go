@@ -1,0 +1,147 @@
+{
+  "ai-agent-core": {
+    "covered": 619,
+    "total": 651,
+    "producer": "go 1.27.5"
+  },
+  "ai-anthropic": {
+    "covered": 454,
+    "total": 463,
+    "producer": "go 1.27.5"
+  },
+  "ai-conversational-core": {
+    "covered": 443,
+    "total": 446,
+    "producer": "go 1.27.5"
+  },
+  "ai-core": {
+    "covered": 151,
+    "total": 152,
+    "producer": "go 1.27.5"
+  },
+  "cli-core": {
+    "covered": 1072,
+    "total": 1081,
+    "producer": "go 1.27.5"
+  },
+  "cli-spec": {
+    "covered": 976,
+    "total": 986,
+    "producer": "go 1.27.5"
+  },
+  "cli-state": {
+    "covered": 133,
+    "total": 134,
+    "producer": "go 1.27.5"
+  },
+  "commons": {
+    "covered": 2768,
+    "total": 2770,
+    "producer": "go 1.27.5"
+  },
+  "config": {
+    "covered": 1171,
+    "total": 1177,
+    "producer": "go 1.27.5"
+  },
+  "daemon": {
+    "covered": 3572,
+    "total": 3574,
+    "producer": "go 1.27.5"
+  },
+  "daemon-telemetry": {
+    "covered": 126,
+    "total": 126,
+    "producer": "go 1.27.5"
+  },
+  "examples-greet": {
+    "covered": 31,
+    "total": 34,
+    "producer": "go 1.27.5"
+  },
+  "filelock": {
+    "covered": 98,
+    "total": 101,
+    "producer": "go 1.27.5"
+  },
+  "filestore": {
+    "covered": 320,
+    "total": 350,
+    "producer": "go 1.27.5"
+  },
+  "filestore-s3": {
+    "covered": 349,
+    "total": 355,
+    "producer": "go 1.27.5"
+  },
+  "github": {
+    "covered": 405,
+    "total": 416,
+    "producer": "go 1.27.5"
+  },
+  "host": {
+    "covered": 815,
+    "total": 815,
+    "producer": "go 1.27.5"
+  },
+  "httpclient": {
+    "covered": 1713,
+    "total": 1716,
+    "producer": "go 1.27.5"
+  },
+  "httpclient-telemetry": {
+    "covered": 20,
+    "total": 20,
+    "producer": "go 1.27.5"
+  },
+  "httpserver": {
+    "covered": 1246,
+    "total": 1246,
+    "producer": "go 1.27.5"
+  },
+  "httpserver-openapi": {
+    "covered": 1991,
+    "total": 2020,
+    "producer": "go 1.27.5"
+  },
+  "httpserver-telemetry": {
+    "covered": 26,
+    "total": 26,
+    "producer": "go 1.27.5"
+  },
+  "jobs-core": {
+    "covered": 1112,
+    "total": 1208,
+    "producer": "go 1.27.5"
+  },
+  "jsonschema": {
+    "covered": 677,
+    "total": 690,
+    "producer": "go 1.27.5"
+  },
+  "postgres": {
+    "covered": 418,
+    "total": 420,
+    "producer": "go 1.27.5"
+  },
+  "postgres-telemetry": {
+    "covered": 89,
+    "total": 90,
+    "producer": "go 1.27.5"
+  },
+  "resilience": {
+    "covered": 682,
+    "total": 682,
+    "producer": "go 1.27.5"
+  },
+  "telemetry-core": {
+    "covered": 641,
+    "total": 656,
+    "producer": "go 1.27.5"
+  },
+  "update": {
+    "covered": 2384,
+    "total": 2384,
+    "producer": "go 1.27.5"
+  }
+}
