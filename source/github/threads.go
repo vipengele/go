@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	maxGraphQLPageSize    = 100
-	defaultThreadPageSize = 25
-	defaultThreadComments = 50
+	maxGraphQLPageSize     = 100
+	defaultThreadPageSize  = 25
+	defaultThreadComments  = 3 // the comments that come with each thread
+	defaultCommentPageSize = 50
 
 	threadCommentsPage = `{
 		nodes { fullDatabaseId author { __typename login
@@ -62,22 +63,23 @@ type ReviewThreadComment struct {
 
 // ReviewThreads lists the review threads of the pull request of number, each with all its comments.
 //
-// The PageSize of opts is how many threads one request asks for and how many comments of each, at
-// most 100; when zero, 25 threads with 50 comments each. MaxPages bounds the pages of threads and,
-// for each thread, the pages of comments after the one that comes with the thread. More to read past
-// either bound is a *PageLimitError.
+// The PageSize of opts, at most 100, is how many threads one request asks for, how many comments come
+// with each of them, and how many one request asks for of the rest of a thread. When it is zero, these
+// are 25, 3 and 50. MaxPages bounds the pages of threads and, for each thread, the pages of comments
+// after the one that comes with the thread. More to read past either bound is a *PageLimitError. The
+// remedy for a *httpclient.ResponseTooLargeError is a smaller PageSize.
 func (r reads) ReviewThreads(ctx context.Context, owner, repo string, number int, opts ListOptions) ([]ReviewThread, error) {
 	if opts.PageSize < 0 || opts.PageSize > maxGraphQLPageSize {
 		return nil, fmt.Errorf("github: the page size %d is not between 0 and %d", opts.PageSize, maxGraphQLPageSize)
 	}
 
-	threadSize, commentSize := opts.PageSize, opts.PageSize
+	threadSize, withThread, commentSize := opts.PageSize, opts.PageSize, opts.PageSize
 	if opts.PageSize == 0 {
-		threadSize, commentSize = defaultThreadPageSize, defaultThreadComments
+		threadSize, withThread, commentSize = defaultThreadPageSize, defaultThreadComments, defaultCommentPageSize
 	}
 
 	query := GraphQLQuery{Name: "ReviewThreads", Text: reviewThreadsText, Variables: map[string]any{
-		"owner": owner, "repo": repo, "number": number, "threads": threadSize, "comments": commentSize,
+		"owner": owner, "repo": repo, "number": number, "threads": threadSize, "comments": withThread,
 	}}
 	threads := []ReviewThread{}
 

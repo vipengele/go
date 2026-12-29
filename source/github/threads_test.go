@@ -144,7 +144,7 @@ func TestReviewThreads(t *testing.T) {
 	}
 
 	wantVariables(t, requests(), []map[string]any{
-		{"owner": "o", "repo": "r", "number": 7.0, "threads": 25.0, "comments": 50.0},
+		{"owner": "o", "repo": "r", "number": 7.0, "threads": 25.0, "comments": 3.0},
 	})
 
 	query := requests()[0].Query
@@ -229,6 +229,29 @@ func TestReviewThreadsReadsThePagesOfBothLevels(t *testing.T) {
 			t.Errorf("request %d does not start at %s:\n%s", i, start, query)
 		}
 	}
+}
+
+// Comment bodies are large and anyone can write them, so the request for many threads asks for few
+// comments of each, which keeps its answer under the cap on a response.
+func TestReviewThreadsAsksForFewCommentsWithEachThreadByDefault(t *testing.T) {
+	c, requests := answeringQueries(t,
+		threadsAnswer(lastPage, threadJSON("A", nextPage("a1"), 1, 2, 3)),
+		commentsAnswer(lastPage, 4),
+	)
+
+	got, err := c.ReviewThreads(t.Context(), "o", "r", 7, ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := commentIDs(got), "A: 1 2 3 4\n"; got != want {
+		t.Errorf("comments = %q, want %q", got, want)
+	}
+
+	wantVariables(t, requests(), []map[string]any{
+		{"owner": "o", "repo": "r", "number": 7.0, "threads": 25.0, "comments": 3.0},
+		{"thread": "A", "comments": 50.0},
+	})
 }
 
 func TestReviewThreadsFailsWhole(t *testing.T) {
