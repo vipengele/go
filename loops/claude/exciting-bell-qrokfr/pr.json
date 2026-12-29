@@ -1079,9 +1079,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "No caller, document or module supplies a credential-adding Transport.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:51-58",
@@ -1130,9 +1131,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:credential-leak",
+      "check_reason": "Same trigger; nothing in the tree supplies it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:51-58",
@@ -1325,13 +1327,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-29T05:19:43Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -1453,6 +1449,20 @@
       "pass": 5,
       "recorded": "2026-12-29T05:19:36Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "7f5d1cd2036c",
+        "952582904f7e"
+      ],
+      "head_after": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
+      "head_before": "cd919fc0efb441f87af4209aa3657ca3fbc3b39a",
+      "pass": 5,
+      "recorded": "2026-12-29T05:20:28Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
