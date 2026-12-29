@@ -17,7 +17,8 @@ type Review struct {
 }
 
 // A ReviewComment is a comment on the diff of a pull request. InReplyToID is zero for a comment that
-// replies to none. Line and Position are zero when the comment is outdated.
+// replies to none. Line and Position are zero when the comment is outdated, and Line is also zero for
+// a comment on a whole file, which SubjectType tells apart.
 type ReviewComment struct {
 	ID                int64     `json:"id"`
 	InReplyToID       int64     `json:"in_reply_to_id"`
