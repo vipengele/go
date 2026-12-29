@@ -33,7 +33,8 @@ type DownloadOptions = rest.DownloadOptions
 //
 // GitHub redirects to a signed URL, whose query is a credential. So a download writes no log record, and
 // an error names each URL without its query, fragment and userinfo. The error matches its cause with
-// errors.Is, but errors.As finds no *url.Error in it. An error of w is returned wrapped, as it is.
+// errors.Is, but errors.As finds no cause of a failed request or read of the body, only the redirect and size
+// errors of httpclient and the refusal of the timeout. An error of w is returned wrapped, as it is.
 func (r reads) Download(ctx context.Context, url string, w io.Writer, opts DownloadOptions) (int64, error) {
 	return r.rest.Download(ctx, url, w, opts)
 }
