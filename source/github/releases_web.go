@@ -16,7 +16,9 @@ import (
 //
 // Any answer other than a redirect to a release tag page of owner/repo, their names compared without
 // regard to case, is an *UnexpectedRedirectError, among them a repository with no release, a renamed
-// repository and a rate limit. LatestRelease asks the API instead, when the caller chooses to.
+// repository and a rate limit. LatestRelease asks the API instead, when the caller chooses to. A
+// redirect whose Location does not parse fails as a request that got no answer does: [http.Client]
+// itself fails it, before CheckRedirect is consulted.
 func (r reads) LatestReleaseTag(ctx context.Context, owner, repo string) (tag, pageURL string, err error) {
 	path := "/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/releases/latest"
 
@@ -27,7 +29,7 @@ func (r reads) LatestReleaseTag(ctx context.Context, owner, repo string) (tag, p
 
 	unexpected := &UnexpectedRedirectError{Path: path, StatusCode: resp.StatusCode}
 
-	// Location fails only for an answer that has none.
+	// Location fails for an answer with no Location or with one that does not parse.
 	location, err := resp.Location()
 	if err != nil {
 		return "", "", unexpected

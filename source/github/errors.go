@@ -52,14 +52,14 @@ type UnexpectedRedirectError struct {
 	Path       string
 	StatusCode int
 	// Location is where the answer points, resolved against the page asked for, without its userinfo,
-	// query and fragment. It is empty when the answer has no Location.
+	// query and fragment. It is empty when the answer has no Location or one that does not parse.
 	Location string
 }
 
 // Error names the path, the status and the Location.
 func (e *UnexpectedRedirectError) Error() string {
 	if e.Location == "" {
-		return fmt.Sprintf("github: GET %s: unexpected answer: status %d with no Location", e.Path, e.StatusCode)
+		return fmt.Sprintf("github: GET %s: unexpected answer: status %d with no usable Location", e.Path, e.StatusCode)
 	}
 
 	return fmt.Sprintf("github: GET %s: unexpected answer: status %d to %s", e.Path, e.StatusCode, e.Location)

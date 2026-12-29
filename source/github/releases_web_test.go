@@ -77,6 +77,7 @@ func TestLatestReleaseTagReadsTheRedirect(t *testing.T) {
 		"429":                     {429, "", "", ""},
 		"500":                     {500, "", "", ""},
 		"no Location":             {302, "", "", ""},
+		"200 with a bad Location": {200, "http://host/%zz", "", ""},
 		"a renamed repository":    {301, "/o/renamed/releases/latest", "", "/o/renamed/releases/latest"},
 		"a tag of another owner":  {302, "/x/r/releases/tag/v1.2.3", "", "/x/r/releases/tag/v1.2.3"},
 		"an empty tag":            {302, "/o/r/releases/tag/", "", "/o/r/releases/tag/"},
@@ -204,13 +205,25 @@ func TestNoCredentialReachesTheWebHost(t *testing.T) {
 }
 
 func TestAFailedWebRequestIsNotAnUnexpectedRedirect(t *testing.T) {
-	clients, _ := tagClients(t, redirecting(http.StatusFound, "tag/v1"), github.WithWebURL("http://127.0.0.1:1"))
+	tests := map[string]struct {
+		location string
+		opts     []github.Option
+	}{
+		"no answer": {"tag/v1", []github.Option{github.WithWebURL("http://127.0.0.1:1")}},
+		"a redirect whose Location does not parse": {"http://host/%zz", nil},
+	}
 
-	for name, client := range clients {
-		var unexpected *github.UnexpectedRedirectError
-		if _, _, err := client.LatestReleaseTag(t.Context(), "o", "r"); err == nil || errors.As(err, &unexpected) {
-			t.Errorf("%s: error = %v, want a transport error", name, err)
-		}
+	for test, tt := range tests {
+		t.Run(test, func(t *testing.T) {
+			clients, _ := tagClients(t, redirecting(http.StatusFound, tt.location), tt.opts...)
+
+			for name, client := range clients {
+				var unexpected *github.UnexpectedRedirectError
+				if _, _, err := client.LatestReleaseTag(t.Context(), "o", "r"); err == nil || errors.As(err, &unexpected) {
+					t.Errorf("%s: error = %v, want a transport error", name, err)
+				}
+			}
+		})
 	}
 }
 
