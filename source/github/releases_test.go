@@ -137,6 +137,22 @@ func TestARepositoryWithNoReleaseIsNotFound(t *testing.T) {
 	}
 }
 
+func TestANullReleaseIsAnError(t *testing.T) {
+	clients := releaseClients(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "null")
+	})
+
+	for name, client := range clients {
+		if got, err := client.LatestRelease(t.Context(), "o", "r"); got != nil || err == nil {
+			t.Errorf("%s: LatestRelease() = %v, %v, want an error", name, got, err)
+		}
+
+		if got, err := client.ReleaseByTag(t.Context(), "o", "r", "v1.0.0"); got != nil || err == nil {
+			t.Errorf("%s: ReleaseByTag() = %v, %v, want an error", name, got, err)
+		}
+	}
+}
+
 // endlessReleases answers every request with a page that announces another, and counts them.
 func endlessReleases(requests *int) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {

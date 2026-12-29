@@ -65,12 +65,17 @@ func (r reads) release(ctx context.Context, path string) (*Release, error) {
 		return nil, err
 	}
 
-	var release Release
+	// Decoding into a pointer tells a null body, which leaves it nil, from a release.
+	var release *Release
 	if err := json.Unmarshal(resp.Body, &release); err != nil {
 		return nil, fmt.Errorf("github: GET %s: %w", path, err)
 	}
 
-	return &release, nil
+	if release == nil {
+		return nil, fmt.Errorf("github: GET %s: the answer is null", path)
+	}
+
+	return release, nil
 }
 
 func releasesPath(owner, repo string) string {
