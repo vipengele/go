@@ -306,6 +306,18 @@ func TestReviewThreadsRefusesOptions(t *testing.T) {
 	}
 }
 
+func TestReviewThreadsAcceptsTheLargestPageSize(t *testing.T) {
+	c, requests := answeringQueries(t, threadsAnswer(lastPage))
+
+	if _, err := c.ReviewThreads(t.Context(), "o", "r", 7, ListOptions{PageSize: 100}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantVariables(t, requests(), []map[string]any{
+		{"owner": "o", "repo": "r", "number": 7.0, "threads": 100.0, "comments": 100.0},
+	})
+}
+
 func TestABotIsTheSameActorInAThreadAndAReviewComment(t *testing.T) {
 	overREST, _ := answering(t, `[{"id": 10, "user": {"id": 175, "login": "app[bot]", "type": "Bot"}}]`)
 

@@ -240,6 +240,10 @@ func TestListWrappedWith(t *testing.T) {
 			`{"state":"b","total_count":2,"runs":[2]}`, nil, "",
 			"github: list /x: incomplete: state changed between pages",
 		},
+		"a short list": {
+			`{"state":"a","total_count":2,"runs":[]}`, nil, "",
+			"github: list /x: incomplete: want 2 items, got 1",
+		},
 		"no field":     {`{"total_count":2,"runs":[2]}`, nil, "", "github: list /x: the answer holds no state"},
 		"a null field": {`{"state":null,"total_count":2,"runs":[2]}`, nil, "", "github: list /x: the answer holds no state"},
 	} {
@@ -258,6 +262,16 @@ func TestListWrappedWith(t *testing.T) {
 				t.Errorf("items = %#v, state = %q, err = %v", items, state, err)
 			}
 		})
+	}
+}
+
+func TestListWrappedWithNoFieldReturnsNoString(t *testing.T) {
+	s := newServer(t, answer(200, `{"state":"a","total_count":1,"runs":[1]}`))
+
+	items, value, err := ListWrappedWith[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"},
+		"runs", "", ListOptions{})
+	if err != nil || value != "" || !slices.Equal(items, []int{1}) {
+		t.Errorf("items = %v, value = %q, err = %v", items, value, err)
 	}
 }
 
@@ -383,6 +397,37 @@ func TestDecodeWrappedFailsEmpty(t *testing.T) {
 				t.Errorf("items = %#v, count = %d, err = %v, want nil, 0 and an error", items, count, err)
 			}
 		})
+	}
+}
+
+func TestReadTotalFailsWithZero(t *testing.T) {
+	for name, count := range map[string]http.HandlerFunc{
+		"a refused page":           answer(404, ""),
+		"a body that is no object": answer(200, `[]`),
+		"no total":                 answer(200, `{}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, count)
+
+			total, err := readTotal(t.Context(), newClient(t, s.URL), "/y")
+			if total != 0 || err == nil {
+				t.Errorf("total = %d, err = %v, want 0 and an error", total, err)
+			}
+		})
+	}
+}
+
+func TestDecodeTotalFailsWithZero(t *testing.T) {
+	total, err := decodeTotal(nil)
+	if total != 0 || err == nil {
+		t.Errorf("total = %d, err = %v, want 0 and an error", total, err)
+	}
+}
+
+func TestDecodeStringFailsEmpty(t *testing.T) {
+	value, err := decodeString([]byte(`{}`), "state")
+	if value != "" || err == nil {
+		t.Errorf("value = %q, err = %v, want an empty string and an error", value, err)
 	}
 }
 

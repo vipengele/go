@@ -201,7 +201,7 @@ func listWrapped[T any](ctx context.Context, c *Client, r Request, key, field st
 			total = &count
 
 			// Division, since MaxPages*PageSize can overflow.
-			if count > 0 && (count-1)/opts.PageSize >= opts.MaxPages {
+			if (count-1)/opts.PageSize >= opts.MaxPages {
 				return nil, &PageLimitError{Path: path, PageSize: opts.PageSize, MaxPages: opts.MaxPages}
 			}
 		}

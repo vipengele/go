@@ -120,12 +120,7 @@ func (r reads) Issues(ctx context.Context, owner, repo, state string, labels []s
 		query.Set("labels", strings.Join(labels, ","))
 	}
 
-	path := repoPath(owner, repo, "issues")
-	if len(query) > 0 {
-		path += "?" + query.Encode()
-	}
-
-	return list[Issue](ctx, r.rest, path, opts)
+	return list[Issue](ctx, r.rest, repoPath(owner, repo, "issues")+"?"+query.Encode(), opts)
 }
 
 // IssueComments lists the comments of the issue or pull request of number.
