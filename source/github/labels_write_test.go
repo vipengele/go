@@ -135,3 +135,10 @@ func TestALabelNameThatIsADotSegmentIsNotSent(t *testing.T) {
 		t.Errorf("requests = %q, want none", got)
 	}
 }
+
+func TestPathSegmentOfAnEmptyValueIsEmptyAndAnError(t *testing.T) {
+	got, err := pathSegment("label name", "")
+	if got != "" || err == nil {
+		t.Errorf("pathSegment(\"\") = %q, %v, want \"\" and an error", got, err)
+	}
+}
