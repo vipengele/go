@@ -83,8 +83,8 @@ func TestLatestReleaseTagReadsTheRedirect(t *testing.T) {
 		"an empty tag":            {302, "/o/r/releases/tag/", "", "/o/r/releases/tag/"},
 		"the list of releases":    {302, "/o/r/releases", "", "/o/r/releases"},
 		"a path below a prefix":   {302, "/x/o/r/releases/tag/v1.2.3", "", "/x/o/r/releases/tag/v1.2.3"},
-		"a login page with query": {302, "/login?return_to=secret#f", "", "/login"},
-		"userinfo":                {302, "https://u:p@other.example/login", "", "https://other.example/login"},
+		"a login page with query": {302, "/login?return_to=secret#f", "", "/login?return_to=secret#f"},
+		"userinfo":                {302, "https://u:p@other.example/login", "", "https://u:p@other.example/login"},
 	}
 
 	for name, tt := range tests {

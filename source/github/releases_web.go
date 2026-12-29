@@ -37,8 +37,7 @@ func (r reads) LatestReleaseTag(ctx context.Context, owner, repo string) (tag, p
 
 	tag = tagOfRedirect(resp.StatusCode, resp.Request.URL, location)
 	if tag == "" {
-		shown := url.URL{Scheme: location.Scheme, Host: location.Host, Path: location.Path, RawPath: location.RawPath}
-		unexpected.Location = shown.String()
+		unexpected.Location = location.String()
 
 		return "", "", unexpected
 	}

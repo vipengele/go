@@ -51,8 +51,8 @@ type UnexpectedRedirectError struct {
 	// Path is the path of the page asked for, escaped.
 	Path       string
 	StatusCode int
-	// Location is where the answer points, resolved against the page asked for, without its userinfo,
-	// query and fragment. It is empty when the answer has no Location or one that does not parse.
+	// Location is where the answer points, resolved against the page asked for. It is empty when the
+	// answer has no Location or one that does not parse.
 	Location string
 }
 
