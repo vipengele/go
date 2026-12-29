@@ -17,11 +17,11 @@ type DownloadOptions = rest.DownloadOptions
 // it wrote. Only a 200 is a download: any other status is a *StatusError, or a *RateLimitError that
 // wraps one, whose Path is url without its query.
 //
-// The request carries no credential, whatever the client has, so an asset of a private repository
-// cannot be downloaded; a url with userinfo is refused. Redirects are followed to any host, and one from
-// https to http is refused. What a client of WithHTTPClient does applies, except for its Jar: its
-// Transport sends the requests, its CheckRedirect can refuse a redirect, and its Timeout bounds each
-// attempt. WithTimeout does not apply.
+// Neither the client's credential nor the Jar of a client of WithHTTPClient is used, so an asset of a
+// private repository cannot be downloaded; a url with userinfo is refused. Redirects are followed to
+// any host, and one from https to http is refused. The Transport of a client of WithHTTPClient sends
+// the requests and must add no credential, its CheckRedirect can refuse a redirect, and its Timeout
+// bounds each attempt. WithTimeout does not apply.
 //
 // A file longer than MaxBytes is a *httpclient.ResponseTooLargeError. It is refused before anything is
 // written when its Content-Length says so, and otherwise once MaxBytes bytes are written.

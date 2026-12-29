@@ -68,6 +68,9 @@ func WithWebURL(webURL string) Option {
 // Transport, Jar and Timeout apply, except that a web page is asked for and a file downloaded
 // without the Jar. Its CheckRedirect is asked only about a redirect the client would follow itself,
 // and can refuse it. A nil client keeps the default.
+//
+// The Transport must add no credential: web pages and downloads go through it to hosts other than the
+// API's. A caller authenticates with a Credential, which keeps to the API origin.
 func WithHTTPClient(client *http.Client) Option {
 	return func(o *options) {
 		o.httpClient = client
