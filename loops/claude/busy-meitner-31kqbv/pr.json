@@ -1,0 +1,17 @@
+{
+  "branch": "claude/busy-meitner-31kqbv",
+  "created": "2026-12-29T03:46:50Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "f19939e36c297a684174e8561a285d05bf8635bd",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T03:46:50Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
