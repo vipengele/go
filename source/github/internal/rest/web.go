@@ -17,6 +17,8 @@ type web struct {
 	http      *httpclient.Client
 	url       string
 	userAgent string
+	// foreign says that url is the default while the API URL is not, so url names another GitHub.
+	foreign bool
 }
 
 func newWeb(userAgent string, o options, timeout httpclient.Filter) (*web, error) {
@@ -34,7 +36,9 @@ func newWeb(userAgent string, o options, timeout httpclient.Filter) (*web, error
 		return nil, err
 	}
 
-	return &web{http: c, url: o.webURL, userAgent: userAgent}, nil
+	foreign := !o.webURLSet && o.apiURL != defaultAPIURL
+
+	return &web{http: c, url: o.webURL, userAgent: userAgent, foreign: foreign}, nil
 }
 
 // newPageEngine returns the Transport of the web pages, which follows no redirect. It sends through a
@@ -54,8 +58,13 @@ func newPageEngine(client *http.Client) httpclient.Transport {
 
 // Page sends one GET for the web page at path, an escaped path below the web URL, and returns the
 // answer whatever its status, its body closed. It sends no credential, follows no redirect, is not
-// cached and is not sent again.
+// cached and is not sent again. It fails, with nothing sent, when the API URL is not the default and
+// WithWebURL set no URL.
 func (c *Client) Page(ctx context.Context, path string) (*http.Response, error) {
+	if c.web.foreign {
+		return nil, fmt.Errorf("github: GET %s: the API URL is not %s, so the web URL must be set with WithWebURL", path, defaultAPIURL)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.web.url+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("github: GET %s: %w", path, err)

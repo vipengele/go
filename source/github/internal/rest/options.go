@@ -22,6 +22,7 @@ type Option func(*options)
 type options struct {
 	apiURL           string
 	webURL           string
+	webURLSet        bool
 	httpClient       *http.Client
 	logger           *logging.Logger
 	clock            clock.Clock
@@ -55,11 +56,13 @@ func WithAPIURL(apiURL string) Option {
 
 // WithWebURL sets the URL web page paths are appended to, https://github.com by default. The pages of
 // a GitHub Enterprise Server are on its own URL, which WithAPIURL does not set. An empty webURL keeps
-// the default.
+// the default. A client whose API URL is not the default asks for no web page unless webURL is set:
+// the call fails with nothing sent, since the default would hand the names to github.com.
 func WithWebURL(webURL string) Option {
 	return func(o *options) {
 		if webURL != "" {
 			o.webURL = webURL
+			o.webURLSet = true
 		}
 	}
 }

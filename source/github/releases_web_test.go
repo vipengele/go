@@ -214,6 +214,57 @@ func TestAFailedWebRequestIsNotAnUnexpectedRedirect(t *testing.T) {
 	}
 }
 
+// recording answers every request with a redirect to a release tag and records its URL.
+type recording struct{ urls []string }
+
+func (r *recording) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.urls = append(r.urls, req.URL.String())
+
+	header := http.Header{"Location": {"tag/v1.0.0"}}
+
+	return &http.Response{StatusCode: http.StatusFound, Header: header, Body: http.NoBody, Request: req}, nil
+}
+
+func TestAnotherAPIURLWithoutAWebURLSendsNoWebRequest(t *testing.T) {
+	transport := &recording{}
+
+	client, err := github.NewReadClient("tool", "",
+		github.WithAPIURL("https://github.example.com/api/v3"),
+		github.WithWebURL(""),
+		github.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tag, pageURL, err := client.LatestReleaseTag(t.Context(), "o", "r")
+	if tag != "" || pageURL != "" || err == nil || !strings.Contains(err.Error(), "WithWebURL") {
+		t.Errorf("LatestReleaseTag() = %q, %q, %v, want an error naming WithWebURL", tag, pageURL, err)
+	}
+
+	if len(transport.urls) != 0 {
+		t.Errorf("sent %q, want nothing", transport.urls)
+	}
+}
+
+func TestTheDefaultAPIURLNeedsNoWebURL(t *testing.T) {
+	transport := &recording{}
+
+	client, err := github.NewReadClient("tool", "",
+		github.WithAPIURL("https://api.github.com/"),
+		github.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := client.LatestReleaseTag(t.Context(), "o", "r"); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "https://github.com/o/r/releases/latest"; len(transport.urls) != 1 || transport.urls[0] != want {
+		t.Errorf("sent %q, want %q", transport.urls, want)
+	}
+}
+
 func TestAWebURLThatNamesNoOriginIsRefused(t *testing.T) {
 	for _, webURL := range []string{"/", "github.com"} {
 		if _, err := github.NewReadClient("tool", "", github.WithWebURL(webURL)); err == nil {

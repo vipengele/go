@@ -11,7 +11,8 @@ import (
 // from the redirect of the web page releases/latest below the URL of WithWebURL. It does not use the
 // API and so spends none of its rate limit quota. Neither the client's credential nor the Jar of a
 // client of WithHTTPClient is used, so the page of a private repository names no release. The
-// Transport of that client must add no credential. The request is sent once and not cached.
+// Transport of that client must add no credential. The request is sent once and not cached. A client
+// with a WithAPIURL other than the default and no WithWebURL gets an error, and nothing is sent.
 //
 // Any answer other than a redirect to a release tag page of owner/repo, their names compared without
 // regard to case, is an *UnexpectedRedirectError, among them a repository with no release, a renamed
