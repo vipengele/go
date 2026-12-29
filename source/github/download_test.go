@@ -372,6 +372,34 @@ func TestADownloadThatStallsEndsAtTheEarlierDeadline(t *testing.T) {
 	}
 }
 
+// A lateFailingWriter fails with err once delay has passed.
+type lateFailingWriter struct {
+	delay time.Duration
+	err   error
+}
+
+func (w lateFailingWriter) Write([]byte) (int, error) {
+	time.Sleep(w.delay)
+
+	return 0, w.err
+}
+
+func TestTheErrorOfAWriterIsKeptPastTheDeadline(t *testing.T) {
+	const short = 200 * time.Millisecond
+
+	site := newDownloadSite(t, serving("file"))
+	failure := errors.New("disk full")
+
+	for kind, client := range site.clients(t) {
+		w := lateFailingWriter{delay: 2 * short, err: failure}
+
+		_, err := client.Download(t.Context(), site.web.URL+"/f", w, github.DownloadOptions{MaxBytes: 1000, Timeout: short})
+		if !errors.Is(err, failure) {
+			t.Errorf("%s: Download() error = %v, want %v", kind, err, failure)
+		}
+	}
+}
+
 type countingTransport struct {
 	mu    sync.Mutex
 	hosts []string

@@ -115,15 +115,17 @@ func (c *Client) Download(ctx context.Context, rawURL string, w io.Writer, opts 
 
 	ctx, done := timeout.(resilience.Deadliner).Deadline(context.WithValue(ctx, callKey{}, call))
 
-	n, err := c.download(ctx, call, rawURL, w, opts.MaxBytes)
-	if refusal := done(err); err != nil && refusal != nil {
+	n, ofWriter, err := c.download(ctx, call, rawURL, w, opts.MaxBytes)
+	// The refusal of the deadline does not stand in for an error of w.
+	if refusal := done(err); err != nil && refusal != nil && !ofWriter {
 		err = call.failed(refusal)
 	}
 
 	return n, err
 }
 
-func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.Writer, maxBytes int64) (int64, error) {
+// download makes the request and copies the body to w. It reports whether its error is one of w.
+func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.Writer, maxBytes int64) (int64, bool, error) {
 	resp, err := c.downloads.Get(rawURL).MaxResponseBytes(maxBytes).Response(ctx)
 
 	// The Content-Length of an answer that is not a 200 is no reason to refuse it: its status is.
@@ -133,11 +135,11 @@ func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.W
 			_ = resp.Body.Close()
 		}
 
-		return 0, call.err
+		return 0, false, call.err
 	}
 
 	if err != nil {
-		return 0, call.failed(withoutQueries(err))
+		return 0, false, call.failed(withoutQueries(err))
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -146,14 +148,14 @@ func (c *Client) download(ctx context.Context, call *call, rawURL string, w io.W
 
 	n, err := io.Copy(w, body)
 	if body.err != nil {
-		return n, call.failed(bodyError(body.err))
+		return n, false, call.failed(bodyError(body.err))
 	}
 
 	if err != nil {
-		return n, call.failed(err)
+		return n, true, call.failed(err)
 	}
 
-	return n, nil
+	return n, false, nil
 }
 
 // classifyDownload settles what an attempt of a download comes to. Of the body of a 200 it reads one
