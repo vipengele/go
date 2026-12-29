@@ -14,7 +14,10 @@ const (
 	defaultThreadComments = 50
 
 	threadCommentsPage = `{
-		nodes { fullDatabaseId author { __typename login } authorAssociation body url createdAt }
+		nodes { fullDatabaseId author { __typename login
+			... on User { databaseId } ... on Bot { databaseId }
+			... on Organization { databaseId } ... on Mannequin { databaseId }
+		} authorAssociation body url createdAt }
 		pageInfo { hasNextPage endCursor }
 	}`
 
@@ -227,18 +230,19 @@ func (n threadCommentNode) comment() ReviewThreadComment {
 	}
 }
 
-// A graphQLActor is an account as GraphQL spells it: the Login of a bot has no [bot]. It is empty for
-// an account GitHub has deleted.
+// A graphQLActor is an account as GraphQL gives it: the Login of a bot has no [bot], and DatabaseID is
+// zero for a type of account without one. It is empty for an account GitHub has deleted.
 type graphQLActor struct {
-	Login    string
-	Typename string `json:"__typename"`
+	DatabaseID int64 `json:"databaseId"`
+	Login      string
+	Typename   string `json:"__typename"`
 }
 
-// actor returns a as the REST API spells it.
+// actor returns a with the Login of a bot followed by [bot].
 func (a graphQLActor) actor() Actor {
 	if a.Typename == "Bot" {
 		a.Login += "[bot]"
 	}
 
-	return Actor{Login: a.Login, Type: a.Typename}
+	return Actor{ID: a.DatabaseID, Login: a.Login, Type: a.Typename}
 }

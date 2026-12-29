@@ -104,12 +104,13 @@ func ExampleReadClient_ReviewThreads() {
 		return
 	}
 
-	// Whom to trust is the caller's decision, made on the author's login and kind.
-	trusted := github.Actor{Login: "reviewer[bot]", Type: "Bot"}
+	// Whom to trust is the caller's decision, made on the author's database id. A deleted or unknown
+	// author has the id zero, which names no account.
+	const trustedID int64 = 1234567
 
 	for _, thread := range threads {
 		for _, comment := range thread.Comments {
-			if !thread.Resolved && comment.Author == trusted {
+			if !thread.Resolved && comment.Author.ID != 0 && comment.Author.ID == trustedID {
 				fmt.Println(thread.Path, comment.URL)
 			}
 		}

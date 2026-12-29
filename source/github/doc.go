@@ -10,7 +10,9 @@
 //
 // No type says whether the viewer wrote something. GitHub's viewer is the person under a person's
 // token and the App under an App's, so the same answer would mean a different author for each. An
-// Actor gives the author's login and kind, and the caller decides whom to trust.
+// Actor gives the author's database id, login and kind, and the caller decides
+// whom to trust, comparing ids: GitHub can spell one account's login differently
+// between reads.
 //
 // A list or a paged query is read to its end or fails: with a *PageLimitError
 // past its page limit, with an *IncompleteListError when a list does not hold

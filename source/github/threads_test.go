@@ -112,7 +112,7 @@ func commentIDs(threads []ReviewThread) string {
 func TestReviewThreads(t *testing.T) {
 	c, requests := answeringQueries(t, threadsAnswer(lastPage, `{
 		"id": "T1", "path": "a.go", "isResolved": true, "isOutdated": true, "comments": {"nodes": [
-			{"fullDatabaseId": "3000000000", "author": {"__typename": "User", "login": "octocat"},
+			{"fullDatabaseId": "3000000000", "author": {"__typename": "User", "login": "octocat", "databaseId": 583231},
 				"authorAssociation": "MEMBER", "body": "Why?",
 				"url": "https://github.com/o/r/pull/7#discussion_r3000000000", "createdAt": "2026-01-02T03:04:05Z"},
 			{"fullDatabaseId": "3000000001", "author": null, "authorAssociation": "NONE", "body": "Because",
@@ -128,7 +128,7 @@ func TestReviewThreads(t *testing.T) {
 		ID: "T1", Path: "a.go", Resolved: true, Outdated: true,
 		Comments: []ReviewThreadComment{
 			{
-				ID: 3000000000, Author: Actor{Login: "octocat", Type: "User"}, AuthorAssociation: "MEMBER", Body: "Why?",
+				ID: 3000000000, Author: Actor{ID: 583231, Login: "octocat", Type: "User"}, AuthorAssociation: "MEMBER", Body: "Why?",
 				URL:       "https://github.com/o/r/pull/7#discussion_r3000000000",
 				CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 			},
@@ -150,7 +150,9 @@ func TestReviewThreads(t *testing.T) {
 	query := requests()[0].Query
 	for _, part := range []string{
 		"query ReviewThreads (", "reviewThreads(first: $threads, after: $cursor)", "comments(first: $comments)",
-		"fullDatabaseId author { __typename login } authorAssociation body url createdAt",
+		"fullDatabaseId author { __typename login", "} authorAssociation body url createdAt",
+		"... on User { databaseId }", "... on Bot { databaseId }",
+		"... on Organization { databaseId }", "... on Mannequin { databaseId }",
 	} {
 		if !strings.Contains(query, part) {
 			t.Errorf("the query holds no %q:\n%s", part, query)
@@ -305,7 +307,7 @@ func TestReviewThreadsRefusesOptions(t *testing.T) {
 }
 
 func TestABotIsTheSameActorInAThreadAndAReviewComment(t *testing.T) {
-	overREST, _ := answering(t, `[{"id": 10, "user": {"login": "app[bot]", "type": "Bot"}}]`)
+	overREST, _ := answering(t, `[{"id": 10, "user": {"id": 175, "login": "app[bot]", "type": "Bot"}}]`)
 
 	comments, err := overREST.ReviewComments(t.Context(), "o", "r", 7, ListOptions{})
 	if err != nil {
@@ -313,7 +315,7 @@ func TestABotIsTheSameActorInAThreadAndAReviewComment(t *testing.T) {
 	}
 
 	overGraphQL, _ := answeringQueries(t, threadsAnswer(lastPage, `{"id": "A", "comments": {"nodes": [
-		{"fullDatabaseId": "10", "author": {"__typename": "Bot", "login": "app"}}], "pageInfo": `+lastPage+`}}`))
+		{"fullDatabaseId": "10", "author": {"__typename": "Bot", "login": "app", "databaseId": 175}}], "pageInfo": `+lastPage+`}}`))
 
 	threads, err := overGraphQL.ReviewThreads(t.Context(), "o", "r", 7, ListOptions{})
 	if err != nil {
@@ -323,5 +325,32 @@ func TestABotIsTheSameActorInAThreadAndAReviewComment(t *testing.T) {
 	got, want := threads[0].Comments[0], comments[0]
 	if got.ID != want.ID || got.Author != want.Author {
 		t.Errorf("the thread gives %d by %+v, ReviewComments %d by %+v", got.ID, got.Author, want.ID, want.Author)
+	}
+}
+
+func TestABotSpelledTwoWaysIsOneAccountByID(t *testing.T) {
+	overREST, _ := answering(t, `[{"id": 10, "user": {"id": 175, "login": "Reviewer", "type": "Bot"}}]`)
+
+	comments, err := overREST.ReviewComments(t.Context(), "o", "r", 7, ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	overGraphQL, _ := answeringQueries(t, threadsAnswer(lastPage, `{"id": "A", "comments": {"nodes": [
+		{"fullDatabaseId": "10", "author": {"__typename": "Bot", "login": "reviewer-app", "databaseId": 175}}],
+		"pageInfo": `+lastPage+`}}`))
+
+	threads, err := overGraphQL.ReviewThreads(t.Context(), "o", "r", 7, ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, want := threads[0].Comments[0].Author, comments[0].Author
+	if got.Login == want.Login {
+		t.Fatalf("both reads spell the login %q, so the test compares nothing", got.Login)
+	}
+
+	if got.ID != 175 || want.ID != 175 {
+		t.Errorf("the thread gives the id %d, ReviewComments %d, want 175", got.ID, want.ID)
 	}
 }
