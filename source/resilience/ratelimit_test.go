@@ -172,6 +172,31 @@ func TestRateLimiterRefusesMoreThanItCanHold(t *testing.T) {
 	}
 }
 
+func TestRateLimiterTakesNoPermitsForAnEndedContext(t *testing.T) {
+	t.Parallel()
+
+	f := newLimiter(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	err := f.rl.Do(ctx, func(context.Context) error { called = true; return nil })
+	if !errors.Is(err, context.Canceled) || called {
+		t.Errorf("Do = %v (operation ran: %v), want context.Canceled and no call", err, called)
+	}
+
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	if err := f.rl.Acquire(expired, 2); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Acquire = %v, want context.DeadlineExceeded", err)
+	}
+	if err := f.rl.TryAcquire(3); err != nil {
+		t.Errorf("TryAcquire: %v, want all permits available", err)
+	}
+	if got := f.events.kinds(); len(got) != 0 {
+		t.Errorf("events = %v, want none", got)
+	}
+}
+
 func TestRateLimiterCancelledWaitGivesItsPermitsBack(t *testing.T) {
 	t.Parallel()
 

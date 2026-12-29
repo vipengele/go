@@ -93,6 +93,7 @@ func (l *RateLimiter) Name() string { return l.name }
 // ReasonRateLimit, taking nothing, when n is above the most the limiter can hold, with a
 // RetryAfter of zero, or when the wait would exceed MaxWait, with the wait as RetryAfter.
 //
+// For a valid n, if ctx has already ended, Acquire returns its error without taking any permits.
 // A call that has to wait reserves its permits first, so that calls arriving later queue behind
 // it. When ctx ends during the wait the reserved permits are given back and Acquire returns the
 // error of ctx; calls already queued behind keep the waits they were given, and only calls
@@ -100,6 +101,9 @@ func (l *RateLimiter) Name() string { return l.name }
 func (l *RateLimiter) Acquire(ctx context.Context, n int) error {
 	if n < 1 {
 		return NewConfigError(l.name, "n", "permits asked for is below 1")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	wait, outcome := l.bucket.reserve(n, l.cfg.MaxWait)
 	switch outcome {
@@ -144,7 +148,8 @@ func (l *RateLimiter) TryAcquire(n int) error {
 }
 
 // Do takes one permit as Acquire does and then calls op with ctx. It returns what Acquire returns
-// when that is an error, and otherwise the error of op unchanged.
+// when that is an error, and otherwise the error of op unchanged. If ctx has already ended,
+// Do takes no permit and does not call op.
 func (l *RateLimiter) Do(ctx context.Context, op func(context.Context) error) error {
 	if err := l.Acquire(ctx, 1); err != nil {
 		return err
