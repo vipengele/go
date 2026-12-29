@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -62,9 +63,10 @@ func (w writes) DeleteLabel(ctx context.Context, owner, repo, name string) error
 }
 
 // AddLabels adds labels to the issue or pull request of number, and returns every label it then has.
+// An empty list is an error and nothing is sent: GitHub reads it as removing every label.
 func (w writes) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) ([]RepoLabel, error) {
-	if labels == nil {
-		labels = []string{}
+	if len(labels) == 0 {
+		return nil, errors.New("github: no label to add")
 	}
 
 	path := repoPath(owner, repo, "issues/"+strconv.Itoa(number)+"/labels")

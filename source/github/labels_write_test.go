@@ -64,22 +64,31 @@ func TestDeleteLabel(t *testing.T) {
 }
 
 func TestAddLabels(t *testing.T) {
-	for want, labels := range map[string][]string{
-		`{"labels":["a b/c","d"]}`: {"a b/c", "d"},
-		`{"labels":[]}`:            nil,
-	} {
-		c, requests := accepting(t, http.StatusOK, "["+labelAnswer+"]")
+	c, requests := accepting(t, http.StatusOK, "["+labelAnswer+"]")
 
-		got, err := c.AddLabels(t.Context(), "o", "r", 3, labels)
-		if err != nil {
-			t.Fatal(err)
+	got, err := c.AddLabels(t.Context(), "o", "r", 3, []string{"a b/c", "d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) != 1 || got[0].ID != 7 || got[0].URL != "u" {
+		t.Errorf("AddLabels() = %+v", got)
+	}
+
+	wantRequest(t, requests, `POST /repos/o/r/issues/3/labels {"labels":["a b/c","d"]}`)
+}
+
+func TestAddingNoLabelIsAnErrorAndSendsNothing(t *testing.T) {
+	c, requests := accepting(t, http.StatusOK, "[]")
+
+	for _, labels := range [][]string{nil, {}} {
+		if _, err := c.AddLabels(t.Context(), "o", "r", 3, labels); err == nil {
+			t.Errorf("AddLabels(%#v) = nil error", labels)
 		}
+	}
 
-		if len(got) != 1 || got[0].ID != 7 || got[0].URL != "u" {
-			t.Errorf("AddLabels() = %+v", got)
-		}
-
-		wantRequest(t, requests, "POST /repos/o/r/issues/3/labels "+want)
+	if got := requests(); len(got) != 0 {
+		t.Errorf("requests = %q, want none", got)
 	}
 }
 
