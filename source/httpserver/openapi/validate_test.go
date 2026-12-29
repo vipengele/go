@@ -440,6 +440,12 @@ func TestCheckAgreesWithTheLibrary(t *testing.T) {
 		{"a cycle some values enter", `{"anyOf":[{"type":"integer"},` + self + `]}`, `1`, `"a"`},
 		{"draft 7", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":{"type":"integer"}}`,
 			`{"a":1}`, `{"a":"s"}`},
+		{"draft 7 $ref, which hides what is beside it", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#",
+			"allOf":[{"$ref":"#/definitions/I","minimum":2}],"definitions":{"I":{"type":"integer"}}}`, `1`, `"a"`},
+		{"draft 2019-09 $ref", `{"$id":"urn:old","$schema":"https://json-schema.org/draft/2019-09/schema",
+			"$ref":"#/$defs/I","minimum":2,"$defs":{"I":{"type":"integer"}}}`, `3`, `1`},
+		{"draft 7 arrays", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#",
+			"items":[{"type":"integer"}],"additionalItems":{"type":"string"}}`, `[1,"a"]`, `["a"]`},
 		{"draft 7 arrays and dependencies", `{"$id":"urn:old","$schema":"http://json-schema.org/draft-07/schema#",
 			"properties":{"l":{"items":[{"type":"integer"}],"additionalItems":{"type":"string"}}},
 			"dependencies":{"a":["b"],"c":{"properties":{"d":{"type":"integer"}}}}}`,
@@ -1310,6 +1316,24 @@ func TestRoundedNumbersOfABody(t *testing.T) {
 			continue
 		}
 		wantFields(t, err, test.want)
+	}
+}
+
+func TestRoundNumber(t *testing.T) {
+	for _, test := range []struct {
+		number, want string
+		changed      bool
+	}{
+		{"1e-400", "0", true},
+		{"9007199254740993", "9.007199254740992e+15", true},
+		{"0.1", "0.1", false},
+		{"1.50", "1.50", false},
+		{"1152921504606846976", "1152921504606846976", false}, // held, but its shortest decimal is another number
+		{"1e400", "1e400", false},
+	} {
+		if got, changed := roundNumber(json.Number(test.number)); got.String() != test.want || changed != test.changed {
+			t.Errorf("roundNumber(%s) = %s, %t, want %s, %t", test.number, got, changed, test.want, test.changed)
+		}
 	}
 }
 

@@ -433,6 +433,7 @@ func TestLiteral(t *testing.T) {
 // A number of a parameter is judged as written, then as the float64 the handler gets.
 func TestRoundedParameters(t *testing.T) {
 	zeros := strings.Repeat("0", maxNumberLength)
+	most := strings.Repeat("0", 898) + "1" // after "1.", as many digits as are compared of a long number
 	tests := []struct {
 		name, schema, query string
 		want                any
@@ -453,6 +454,7 @@ func TestRoundedParameters(t *testing.T) {
 		{"a long fraction that is no multiple", `{"type":"number","multipleOf":1}`, "-1." + zeros + "1", nil, "query x must be a multiple of 1"},
 		{"a long number below a bound", `{"type":"number","maximum":3}`, "2." + strings.Repeat("3", maxNumberLength), 2.3333333333333335, ""},
 		{"a long number that is held", `{"type":"number","const":1}`, "1." + zeros, 1.0, ""},
+		{"900 digits that a bound has too", `{"type":"number","maximum":1.` + most + `}`, "1." + most + zeros, 1.0, ""},
 		{"a tiny one", `{"type":"number","minimum":0}`, "1e-1000000000", 0.0, ""},
 		{"a tiny negative one", `{"type":"number","minimum":0}`, "-1e-1000000000", nil, "query x must be at least 0"},
 	}
@@ -487,6 +489,7 @@ func TestArrayOverItsLimitJudgesNoItem(t *testing.T) {
 		{"over", list(`"maxItems":2`), 0, "query x must have at most 2 items"},
 		{"over in another schema", list(`"allOf":[{"maxItems":2}]`), 0, "query x must have at most 2 items"},
 		{"over the longest of an enum", list(`"enum":[["a"],["a","b"],"a"]`), 0, "query x must have at most 2 items"},
+		{"over the empty array of an enum", list(`"enum":[[]]`), 0, "query x must have at most 0 items"},
 		{"over a const", list(`"const":["a"],"maxItems":9`), 0, "query x must have at most 1 items"},
 		{"choices with the same items allow the most of them", list(`"anyOf":[{"maxItems":1},{"maxItems":3},{"maxItems":2}]`), matches, ""},
 		{"over every choice", list(`"anyOf":[{"maxItems":1},{"maxItems":2}]`), 0, "query x must have at most 2 items"},
@@ -512,6 +515,17 @@ func TestArrayOverItsLimitJudgesNoItem(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnArrayThatNoSchemaAllowsIsRefused(t *testing.T) {
+	c := parameterChecker(t, `"schema":{"type":"string"}`,
+		`{"name":"x","in":"query","schema":{"type":["array","string"],"enum":["a"]}}`)
+	r := func(query string) *http.Request { return httptest.NewRequest(http.MethodGet, "/?"+query, nil) }
+	if got, err := c.request(r("x=a"), map[string]string{"p": "a"}); err != nil || got.query["x"] != "a" {
+		t.Errorf("request() = %v, %v, want the string", got, err)
+	}
+	_, err := c.request(r("x=a&x=a"), map[string]string{"p": "a"})
+	wantFields(t, err, "query x must be one of the allowed values")
 }
 
 func TestAStringWithACommaIsNoValueOfWhatCanBeAnArray(t *testing.T) {

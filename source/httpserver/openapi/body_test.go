@@ -207,3 +207,38 @@ func TestALateBodyIsAnswered408OverHTTP2(t *testing.T) {
 		t.Errorf("answer = %s %d, want HTTP/2 408", answer.Proto, answer.StatusCode)
 	}
 }
+
+// deadlines is a writer that records how far off each write deadline it is given is.
+type deadlines struct {
+	http.ResponseWriter
+	writes []time.Duration
+}
+
+func (*deadlines) SetReadDeadline(time.Time) error { return nil }
+func (d *deadlines) SetWriteDeadline(at time.Time) error {
+	d.writes = append(d.writes, time.Until(at).Round(time.Minute))
+	return nil
+}
+
+func TestTheWriteTimeoutCountsAnewFromTheEndOfTheBody(t *testing.T) {
+	for name, test := range map[string]struct {
+		write time.Duration
+		want  []time.Duration
+	}{
+		"with a Write timeout": {time.Hour, []time.Duration{3 * time.Hour, time.Hour}},
+		"without one":          {0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := &deadlines{}
+			ctx := context.WithValue(t.Context(), http.ServerContextKey, &http.Server{WriteTimeout: test.write, ReadHeaderTimeout: time.Second})
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+			body := timedBody(w, r, io.NopCloser(strings.NewReader("{}")), 2*time.Hour)
+			if _, err := io.ReadAll(body); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(w.writes, test.want) {
+				t.Errorf("write deadlines = %v from now, want %v", w.writes, test.want)
+			}
+		})
+	}
+}

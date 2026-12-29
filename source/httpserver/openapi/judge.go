@@ -177,22 +177,20 @@ func (j *judge) member(shared *jsonschema.Schema) *jsonschema.Schema {
 // copyOf returns a schema that accepts the same values as a prepared one and remembers the verdicts on their
 // members and elements. It serves a verdict alone, for which the library judges a value by the schemas of an
 // allOf in turn, up to the first that refuses it, and only then by what is unevaluated.
+//
+// A $ref of a draft before 2019-09 needs no case of its own: the library compiles nothing that is beside it.
 func (j *judge) copyOf(schema *jsonschema.Schema) *jsonschema.Schema {
 	if c, ok := j.copies[schema]; ok {
 		return c
 	}
 	c := beside(schema, &jsonschema.Schema{Bool: schema.Bool, Types: schema.Types})
 	j.copies[schema] = c // before the schemas that can lead back to this one
-	if refersAlone(schema) {
-		c.Ref = j.copyOf(schema.Ref)
-		return c
-	}
 	c.AllOf = j.assertions(schema)
 	if schema.Ref != nil {
 		c.AllOf = append(c.AllOf, beside(schema, &jsonschema.Schema{Ref: j.copyOf(schema.Ref)}))
 	}
 	c.AllOf = append(c.AllOf, replaceEach(schema.AllOf, j.copyOf)...)
-	if schema.If != nil || len(schema.DependentSchemas)+len(schema.Dependencies) > 0 {
+	if schema.If != nil || schema.DependentSchemas != nil || schema.Dependencies != nil {
 		conditional := beside(schema, &jsonschema.Schema{
 			If: replaceOne(schema.If, j.copyOf), Then: schema.Then, Else: schema.Else,
 			DependentSchemas: schema.DependentSchemas, Dependencies: schema.Dependencies,
@@ -201,10 +199,7 @@ func (j *judge) copyOf(schema *jsonschema.Schema) *jsonschema.Schema {
 		c.AllOf = append(c.AllOf, conditional)
 	}
 	c.AllOf = append(c.AllOf, j.alternatives(schema)...)
-	if s := schema; s.Properties != nil || s.PatternProperties != nil || s.AdditionalProperties != nil || namesOf(s) != nil ||
-		s.PrefixItems != nil || itemsOf(s) != nil {
-		c.AllOf = append(c.AllOf, extended(partsRule{j, schema}))
-	}
+	c.AllOf = append(c.AllOf, extended(partsRule{j, schema}))
 	if schema.UnevaluatedProperties != nil || schema.UnevaluatedItems != nil {
 		c.AllOf = append(c.AllOf, extended(passedRule{j, schema}))
 		rule := func(shared *jsonschema.Schema) *jsonschema.Schema {
@@ -224,11 +219,6 @@ func beside(schema, keywords *jsonschema.Schema) *jsonschema.Schema {
 
 func extended(rule jsonschema.SchemaExt) *jsonschema.Schema {
 	return &jsonschema.Schema{Extensions: []jsonschema.SchemaExt{rule}}
-}
-
-// refersAlone reports whether nothing beside the $ref of schema counts, as before draft 2019-09.
-func refersAlone(schema *jsonschema.Schema) bool {
-	return schema.Ref != nil && schema.DraftVersion < 2019
 }
 
 // assertions returns the keywords of schema without subschemas, but for its type: first the bounds, so that
@@ -398,7 +388,8 @@ func (r passedRule) Validate(*jsonschema.ValidatorContext, any) {
 	r.judge.value.passed[r.schema] = true
 }
 
-// unevaluatedRule judges a part that a schema leaves unevaluated, unless the schema has refused its value before.
+// unevaluatedRule judges a part that a schema leaves unevaluated, unless the schema has refused its value before:
+// the value then has its error, and the part needs none.
 type unevaluatedRule struct {
 	judge  *judge
 	schema *jsonschema.Schema // the one that states the keyword, as compiled
@@ -411,9 +402,7 @@ func (r unevaluatedRule) Validate(ctx *jsonschema.ValidatorContext, value any) {
 		r.judge.value.listed = append(r.judge.value.listed, ctx.ValueLocation()...)
 		return
 	}
-	if !r.judge.value.passed[r.schema] {
-		ctx.AddErr(r.judge.refused)
-	} else if !r.rule.accepts(value) {
+	if r.judge.value.passed[r.schema] && !r.rule.accepts(value) {
 		r.judge.value.passed[r.schema] = false
 		ctx.AddErr(r.judge.refused)
 	}
@@ -459,18 +448,13 @@ func (j *judge) first(schema *jsonschema.Schema, value any, path []string, aroun
 		return found, false
 	}
 
-	if !refersAlone(schema) {
-		own := beside(schema, &jsonschema.Schema{Bool: schema.Bool, Types: schema.Types})
-		if f, refused := broken(append([]*jsonschema.Schema{own}, j.assertions(schema)...)...); refused {
-			return path, f
-		}
+	own := beside(schema, &jsonschema.Schema{Bool: schema.Bool, Types: schema.Types})
+	if f, refused := broken(append([]*jsonschema.Schema{own}, j.assertions(schema)...)...); refused {
+		return path, f
 	}
 	applied := j.applied(schema, value)
 	if i := slices.IndexFunc(applied, refuses); i >= 0 {
 		return j.first(applied[i], value, path, append(around, schema))
-	}
-	if refersAlone(schema) {
-		return path, unknown
 	}
 	if f, refused := broken(j.alternatives(schema)...); refused {
 		return path, f
@@ -516,9 +500,6 @@ func (j *judge) first(schema *jsonschema.Schema, value any, path []string, aroun
 
 // applied returns the schemas that schema applies to value itself and that all have to accept it.
 func (j *judge) applied(schema *jsonschema.Schema, value any) []*jsonschema.Schema {
-	if refersAlone(schema) {
-		return []*jsonschema.Schema{schema.Ref}
-	}
 	applied := append([]*jsonschema.Schema{schema.Ref}, schema.AllOf...)
 	if schema.If != nil {
 		if j.rule(schema.If).accepts(value) {

@@ -243,13 +243,22 @@ func TestJudgeForgetsItsBody(t *testing.T) {
 // The copies of the schemas are made once for many bodies.
 func TestJudgeIsUsedAgain(t *testing.T) {
 	schema := checkerOf(t, postSchema(`true`)).body.content["application/json"]
-	for range 100 { // a sync.Pool may drop what it is given
-		check(schema, nil, nil)
-		if judgesOf(schema).pool.Get() != nil {
-			return
-		}
+	p := judgesOf(schema)
+	for name, use := range map[string]func(){
+		"check":   func() { check(schema, nil, nil) },
+		"refusal": func() { p.refusal(schema, nil) },
+		"accepts": func() { p.accepts(schema, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 100 { // a sync.Pool may drop what it is given
+				use()
+				if p.pool.Get() != nil {
+					return
+				}
+			}
+			t.Error("no judge was given back")
+		})
 	}
-	t.Error("no judge was given back")
 }
 
 func post(c *checker, body string) error {
@@ -346,6 +355,8 @@ func TestNothingIsJudgedPastTheFirstFailure(t *testing.T) {
 		{"members", `{"additionalProperties":` + p + `}`, `{"a":"a","b":"x","c":"c"}`, "body /b does not match the required pattern", []string{"a", "x"}},
 		{"unevaluated items", `{"prefixItems":[true],"unevaluatedItems":` + p + `}`, `["a","x","x","x","x"]`, "body /1 does not match the required pattern", []string{"x"}},
 		{"unevaluated items after another failure", `{"anyOf":[false],"unevaluatedItems":` + p + `}`, `["a"]`, "body  must match an allowed schema", nil},
+		{"items of then", `{"if":true,"then":{"items":{"properties":{"k":` + p + `}}}}`, `[{"k":"a"},{"k":"x"},{"k":"b"}]`,
+			"body /1/k does not match the required pattern", []string{"a", "x"}},
 		{"the next of allOf", `{"allOf":[{"minLength":9},` + p + `]}`, `"abc"`, "body  must have at least 9 characters", nil},
 		{"a name ahead of the patterns for names", `{"propertyNames":{"maxLength":2},"patternProperties":{"p":true}}`, `{"a":1,"abc":1,"b":1}`,
 			"body  has an invalid property name", []string{"a"}},
@@ -365,7 +376,7 @@ func TestNothingIsJudgedPastTheFirstFailure(t *testing.T) {
 				for _, judge := range s.PatternProperties {
 					s.PatternProperties = map[jsonschema.Regexp]*jsonschema.Schema{recordingPattern{&texts}: judge}
 				}
-				for _, below := range append(slices.Concat(s.AllOf, s.AnyOf, s.OneOf), s.Ref, s.Not, s.If, s.Items2020, s.Contains, s.UnevaluatedItems) {
+				for _, below := range append(slices.Concat(s.AllOf, s.AnyOf, s.OneOf), s.Ref, s.Not, s.If, s.Then, s.Items2020, s.Contains, s.UnevaluatedItems) {
 					record(below)
 				}
 				if additional, ok := s.AdditionalProperties.(*jsonschema.Schema); ok {
@@ -388,6 +399,14 @@ func TestNothingIsJudgedPastTheFirstFailure(t *testing.T) {
 				t.Errorf("matched %q, want %q", got, test.matched)
 			}
 		})
+	}
+}
+
+// The first of the schemas that refuse one member is the same every time, though the patterns are in no order.
+func TestTheSchemasOfOneMemberAreJudgedInOrder(t *testing.T) {
+	c := checkerOf(t, postSchema(`{"patternProperties":{"a":{"minLength":2},"a.*":{"minLength":3},"a.?":{"minLength":4}}}`))
+	for range 50 {
+		wantFields(t, post(c, `{"a":""}`), "body /a must have at least 2 characters")
 	}
 }
 
