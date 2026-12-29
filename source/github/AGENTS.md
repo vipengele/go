@@ -21,7 +21,8 @@ golangci-lint run
   through `rest.Client.Read`, one that writes goes on `writes` and sends through `rest.Client.Write`.
   The choice is by effect, not HTTP method, and decides what is sent again after a failure.
 - A list endpoint goes through `rest.List`, or `rest.ListWrapped` for an object with `total_count`,
-  never a loop of its own: every page is read or the call fails.
+  never a loop of its own: every page is read or the call fails. `rest.Pages` yields a page at a
+  time to a caller that may stop early.
 - `ListWrapped` fails when fewer items can be read than `total_count` says, as may happen where
   GitHub caps results (filtered workflow runs).
 - A GraphQL query goes through `Query` or `QueryPages`, never a hand-written document, and no

@@ -81,6 +81,50 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestPages(t *testing.T) {
+	more := answer(200, `[1,2]`, "Link", `<u>; rel="next"`)
+
+	tests := map[string]struct {
+		// stop is how many yields the caller takes before it breaks, and 0 for all.
+		stop     int
+		yields   int
+		requests int
+		err      error
+	}{
+		"the caller stops":      {1, 1, 1, nil},
+		"the page limit is met": {0, 3, 2, &PageLimitError{Path: "/x", PageSize: 2, MaxPages: 2}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, more)
+
+			var (
+				yields int
+				last   error
+			)
+
+			opts := ListOptions{PageSize: 2, MaxPages: 2}
+			for items, err := range Pages[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, opts) {
+				yields++
+				last = err
+
+				if (err == nil) != (len(items) == 2) {
+					t.Errorf("items = %v, err = %v", items, err)
+				}
+
+				if yields == tt.stop {
+					break
+				}
+			}
+
+			if got := len(s.received()); yields != tt.yields || got != tt.requests || !reflect.DeepEqual(last, tt.err) {
+				t.Errorf("%d yields, %d requests, last error %v, want %d, %d, %v", yields, got, last, tt.yields, tt.requests, tt.err)
+			}
+		})
+	}
+}
+
 func TestListQuery(t *testing.T) {
 	s := newServer(t, answer(200, `[1]`, "Link", `<https://elsewhere.example/y?cursor=z>; rel="next"`), answer(200, `[]`))
 	query := url.Values{"state": {"all"}}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"net/url"
 	"slices"
 	"strconv"
@@ -54,18 +55,23 @@ func List[T any](ctx context.Context, c *Client, r Request, opts ListOptions) ([
 	path := requestPath(c.apiURL, r.Path)
 
 	return paginate(ctx, c, r, opts, func(body []byte) ([]T, error) {
-		var items []T
-		if err := json.Unmarshal(body, &items); err != nil {
-			return nil, fmt.Errorf("github: list %s: %w", path, err)
-		}
-
-		// null decodes without an error and leaves items nil, where [] does not.
-		if items == nil {
-			return nil, fmt.Errorf("github: list %s: the answer is null", path)
-		}
-
-		return items, nil
+		return decodeArray[T](path, body)
 	})
+}
+
+// decodeArray returns the items of body, a page of the list at path.
+func decodeArray[T any](path string, body []byte) ([]T, error) {
+	var items []T
+	if err := json.Unmarshal(body, &items); err != nil {
+		return nil, fmt.Errorf("github: list %s: %w", path, err)
+	}
+
+	// null decodes without an error and leaves items nil, where [] does not.
+	if items == nil {
+		return nil, fmt.Errorf("github: list %s: the answer is null", path)
+	}
+
+	return items, nil
 }
 
 // ListWrapped is List for a list GitHub answers as an object that holds the items under key and their
@@ -136,47 +142,82 @@ func decodeWrapped[T any](body []byte, key string) ([]T, int, error) {
 	return items, *total, nil
 }
 
-// paginate reads the pages of r, from 1, and joins what decode returns for each. The Link header says
-// only whether there is a next page: its URL is not followed.
+// Pages is List one page at a time: it yields the items of each page and sends the request of a page
+// only when the caller asks for it. It yields an error once, with no items, and ends. More to read
+// after the MaxPages pages of opts is such an error.
+func Pages[T any](ctx context.Context, c *Client, r Request, opts ListOptions) iter.Seq2[[]T, error] {
+	path := requestPath(c.apiURL, r.Path)
+
+	return pages(ctx, c, r, opts, func(body []byte) ([]T, error) {
+		return decodeArray[T](path, body)
+	})
+}
+
+// paginate reads the pages of r and joins what decode returns for each.
 func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions, decode func([]byte) ([]T, error)) ([]T, error) {
-	opts, err := opts.withDefaults()
-	if err != nil {
-		return nil, err
-	}
-
-	query := url.Values{}
-	for key, values := range r.Query {
-		query[key] = slices.Clone(values)
-	}
-
-	query.Set("per_page", strconv.Itoa(opts.PageSize))
-	r.Query = query
-
 	all := []T{}
 
-	for page := 1; page <= opts.MaxPages; page++ {
-		query.Set("page", strconv.Itoa(page))
-
-		resp, err := c.Read(ctx, r)
-		if err != nil {
-			return nil, err
-		}
-
-		items, err := decode(resp.Body)
+	for items, err := range pages(ctx, c, r, opts, decode) {
 		if err != nil {
 			return nil, err
 		}
 
 		all = append(all, items...)
-
-		// Without a Link header, only a page that is not full ends the list.
-		links := resp.Header.Values("Link")
-		if len(links) == 0 && len(items) < opts.PageSize || len(links) > 0 && !hasNext(links) {
-			return all, nil
-		}
 	}
 
-	return nil, &PageLimitError{Path: requestPath(c.apiURL, r.Path), PageSize: opts.PageSize, MaxPages: opts.MaxPages}
+	return all, nil
+}
+
+// pages reads the pages of r, from 1, and yields what decode returns for each. The Link header says
+// only whether there is a next page: its URL is not followed.
+func pages[T any](ctx context.Context, c *Client, r Request, opts ListOptions, decode func([]byte) ([]T, error)) iter.Seq2[[]T, error] {
+	return func(yield func([]T, error) bool) {
+		opts, err := opts.withDefaults()
+		if err != nil {
+			yield(nil, err)
+
+			return
+		}
+
+		query := url.Values{}
+		for key, values := range r.Query {
+			query[key] = slices.Clone(values)
+		}
+
+		query.Set("per_page", strconv.Itoa(opts.PageSize))
+
+		request := r
+		request.Query = query
+
+		for page := 1; page <= opts.MaxPages; page++ {
+			query.Set("page", strconv.Itoa(page))
+
+			resp, err := c.Read(ctx, request)
+			if err != nil {
+				yield(nil, err)
+
+				return
+			}
+
+			items, err := decode(resp.Body)
+			if err != nil {
+				yield(nil, err)
+
+				return
+			}
+
+			// Without a Link header, only a page that is not full ends the list. The length is taken
+			// before the caller has the slice.
+			links := resp.Header.Values("Link")
+			last := len(links) == 0 && len(items) < opts.PageSize || len(links) > 0 && !hasNext(links)
+
+			if !yield(items, nil) || last {
+				return
+			}
+		}
+
+		yield(nil, &PageLimitError{Path: requestPath(c.apiURL, r.Path), PageSize: opts.PageSize, MaxPages: opts.MaxPages})
+	}
 }
 
 // hasNext reports whether a link of the values of a Link header has the relation next. The URL of a
