@@ -1,4 +1,5 @@
-// Package rest sends requests to GitHub's REST and GraphQL APIs and asks for its web pages.
+// Package rest sends requests to GitHub's REST and GraphQL APIs, asks for its web pages and downloads
+// files.
 // For the APIs it sets the headers GitHub asks for, waits out rate limits, sends again what may be
 // sent again, and returns a refusal as a typed error (ADR-0101).
 //
@@ -39,6 +40,7 @@ type Client struct {
 	http             *httpclient.Client
 	apiURL           string
 	web              *web
+	downloads        *httpclient.Client
 	authenticated    bool
 	clock            clock.Clock
 	rateLimitCeiling time.Duration
@@ -120,7 +122,7 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		maxResponseBytes: min(o.maxResponseBytes, math.MaxInt64-1),
 	}
 
-	retry, err := c.retryFilter()
+	retry, err := c.retryFilter(c.classify)
 	if err != nil {
 		return nil, fmt.Errorf("github: %w", err)
 	}
@@ -163,10 +165,16 @@ func New(userAgent string, credentials httpclient.Filter, opts ...Option) (*Clie
 		return nil, fmt.Errorf("github: %w", err)
 	}
 
+	c.downloads, err = c.newDownloads(userAgent, o.httpClient)
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+
 	return c, nil
 }
 
-func (c *Client) retryFilter() (httpclient.Filter, error) {
+// retryFilter returns the Filter that sends a request again as classify decides.
+func (c *Client) retryFilter(classify func(httpclient.RetryOutcome) (httpclient.RetryDecision, bool)) (httpclient.Filter, error) {
 	backoff, err := resilience.ExponentialBackoff(initialBackoff, 2, maxBackoff)
 	if err != nil {
 		return nil, err
@@ -179,7 +187,7 @@ func (c *Client) retryFilter() (httpclient.Filter, error) {
 	}
 
 	// The ceiling of the Filter bounds each wait alone; c.wait bounds the sum.
-	return httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(c.classify), httpclient.WithRetryAfterCeiling(-1))
+	return httpclient.RetryFilter(policy, httpclient.WithRetryClassifier(classify), httpclient.WithRetryAfterCeiling(-1))
 }
 
 func timeoutFilter(o options) (httpclient.Filter, error) {
@@ -208,6 +216,7 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		method:             r.Method,
 		path:               requestPath(c.apiURL, r.Path),
 		reads:              reads,
+		authenticated:      c.authenticated,
 		handlesNotModified: r.HandlesNotModified,
 		graphQL:            r.graphQL,
 		// A request that handles a 304 manages its conditions itself.

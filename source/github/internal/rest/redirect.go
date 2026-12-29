@@ -56,17 +56,26 @@ func checkRedirect(next func(*http.Request, []*http.Request) error) func(*http.R
 			return http.ErrUseLastResponse
 		}
 
-		if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, via); err != nil || next == nil {
+		if err := (httpclient.RedirectPolicy{}).CheckRedirect(req, via); err != nil {
 			return err
 		}
 
-		err := next(req, via)
-		if err == nil || errors.Is(err, http.ErrUseLastResponse) {
-			return err
-		}
-
-		return &redirectRefusedError{err: err}
+		return askCaller(next, req, via)
 	}
+}
+
+// askCaller returns what next, a caller's own CheckRedirect or nil for none, decides on a redirect.
+func askCaller(next func(*http.Request, []*http.Request) error, req *http.Request, via []*http.Request) error {
+	if next == nil {
+		return nil
+	}
+
+	err := next(req, via)
+	if err == nil || errors.Is(err, http.ErrUseLastResponse) {
+		return err
+	}
+
+	return &redirectRefusedError{err: err}
 }
 
 // A redirectRefusedError is a refusal by the caller's own CheckRedirect. It tells the classifier a

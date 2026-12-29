@@ -1,0 +1,140 @@
+package rest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"go.vipengele.org/httpclient"
+)
+
+func download(t *testing.T, c *Client, rawURL string) (string, error) {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	n, err := c.Download(t.Context(), rawURL, &out, DownloadOptions{MaxBytes: 1000})
+	if n != int64(out.Len()) {
+		t.Errorf("Download() = %d with %d bytes written", n, out.Len())
+	}
+
+	return out.String(), err
+}
+
+func TestADownloadIsSentAgainOnlyBeforeTheFirstByte(t *testing.T) {
+	// loseBodyAfter sends the headers of a 200 and start, and then closes the connection.
+	loseBodyAfter := func(start string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, start)
+			_ = http.NewResponseController(w).Flush()
+
+			panic(http.ErrAbortHandler)
+		}
+	}
+
+	tests := map[string]struct {
+		first http.HandlerFunc
+		want  string
+		sends int
+		waits []time.Duration
+	}{
+		"a lost connection":         {loseConnection, "file", 2, []time.Duration{initialBackoff}},
+		"a 503":                     {answer(503, ""), "file", 2, []time.Duration{initialBackoff}},
+		"a 503 with a Retry-After":  {answer(503, "", "Retry-After", "3"), "file", 2, []time.Duration{3 * time.Second}},
+		"a rate limit":              {answer(429, "", "Retry-After", "7"), "file", 2, []time.Duration{7 * time.Second}},
+		"a body lost at its start":  {loseBodyAfter(""), "file", 2, []time.Duration{initialBackoff}},
+		"a body lost after a byte":  {loseBodyAfter("{"), "{", 1, nil},
+		"a 404":                     {answer(404, ""), "", 1, nil},
+		"a 204":                     {answer(204, ""), "", 1, nil},
+		"a 206":                     {answer(206, "part"), "", 1, nil},
+		"a 302 with no Location":    {answer(302, ""), "", 1, nil},
+		"a 206 longer than the cap": {answer(206, strings.Repeat("x", 1001)), "", 1, nil},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, clk := newServer(t, tt.first, answer(200, "file")), newSleepClock()
+
+			got, err := download(t, newClient(t, "http://127.0.0.1:1", WithClock(clk)), s.URL+"/f")
+			if got != tt.want || (err == nil) != (got == "file") || len(s.received()) != tt.sends {
+				t.Errorf("Download() = %q, %v after %d requests, want %q after %d", got, err, len(s.received()), tt.want, tt.sends)
+			}
+
+			var status *StatusError
+			if tt.want == "" && !errors.As(err, &status) {
+				t.Errorf("error = %v, want a *StatusError", err)
+			}
+
+			if fmt.Sprint(clk.slept()) != fmt.Sprint(tt.waits) {
+				t.Errorf("waits = %v, want %v", clk.slept(), tt.waits)
+			}
+		})
+	}
+}
+
+func TestADownloadRefusalIsThatOfAnAnonymousRequest(t *testing.T) {
+	s := newServer(t, answer(401, ""), answer(429, "", "Retry-After", "600"))
+	c := newClient(t, s.URL)
+
+	var rejected *TokenRejectedError
+	if _, err := download(t, c, s.URL); err == nil || errors.As(err, &rejected) {
+		t.Errorf("error = %v, want a *StatusError alone", err)
+	}
+
+	var limit *RateLimitError
+	if _, err := download(t, c, s.URL); !errors.As(err, &limit) || limit.Authenticated {
+		t.Errorf("error = %+v, want an anonymous *RateLimitError", err)
+	}
+}
+
+// Every failure of a request that quotes a URL is reported without its query and userinfo, whichever
+// way the error is written, and still matches its cause.
+func TestTheErrorOfARequestQuotesNoSecretOfAURL(t *testing.T) {
+	const signed = "https://ghp_user:ghp_pass@assets.example/f?sig=ghp_query#ghp_fragment"
+
+	cause := errors.New("cause")
+
+	for name, err := range map[string]error{
+		"a url.Error":         &url.Error{Op: "Get", URL: signed, Err: cause},
+		"a nested url.Error":  &url.Error{Op: "Get", URL: signed, Err: fmt.Errorf("x: %w", &url.Error{Op: "Get", URL: signed, Err: cause})},
+		"a cause quoting one": &url.Error{Op: "Get", URL: signed, Err: fmt.Errorf("bad Location %q: %w", signed, cause)},
+		"an error around one": fmt.Errorf("proxy %s: %w", signed, cause),
+		"a refused scheme":    &url.Error{Op: "Get", URL: signed, Err: &httpclient.RedirectSchemeError{Location: signed}},
+		"a refused host":      &url.Error{Op: "Get", URL: signed, Err: &httpclient.RedirectHostError{Location: signed}},
+		"the redirect limit":  &url.Error{Op: "Get", URL: signed, Err: &httpclient.RedirectLimitError{Location: signed}},
+	} {
+		got := withoutQueries(err)
+
+		if text := fmt.Sprintf("%v %+v %#v", got, got, got); strings.Contains(text, "ghp_") {
+			t.Errorf("%s: %s", name, text)
+		}
+
+		var sent *url.Error
+		if errors.As(got, &sent) {
+			t.Errorf("%s: the chain holds %v", name, sent)
+		}
+
+		if errors.Is(got, cause) != errors.Is(err, cause) {
+			t.Errorf("%s: errors.Is() = %t", name, errors.Is(got, cause))
+		}
+	}
+}
+
+func TestTheErrorOfABodyQuotesNothingTheServerSent(t *testing.T) {
+	for _, cause := range []error{nil, io.ErrUnexpectedEOF, context.DeadlineExceeded, context.Canceled} {
+		err := errors.Join(errors.New("malformed MIME header: ghp_query"), cause)
+
+		got := bodyError(err)
+		if strings.Contains(got.Error(), "ghp_") || cause != nil && !errors.Is(got, cause) {
+			t.Errorf("bodyError(%v) = %v", err, got)
+		}
+	}
+}

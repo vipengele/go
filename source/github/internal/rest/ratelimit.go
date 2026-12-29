@@ -25,6 +25,8 @@ type call struct {
 	method string
 	path   string
 	reads  bool
+	// authenticated reports whether the request is sent with credentials.
+	authenticated bool
 	// handlesNotModified makes a 304 a response rather than an error.
 	handlesNotModified bool
 	// graphQL makes a 200 whose errors report a rate limit a rate limit.
@@ -93,7 +95,14 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 
 	// The status is the error, so a body that fails to read is used as far as it goes.
 	body, _ := o.Body(maxErrorBytes)
-	status := newStatusError(call.method, call.path, code, body)
+
+	return c.refused(call, newStatusError(call.method, call.path, code, body), header, now)
+}
+
+// refused makes status, an answer received at now with the headers header, the error of call, and
+// returns whether the request is sent again.
+func (c *Client) refused(call *call, status *StatusError, header http.Header, now time.Time) httpclient.RetryDecision {
+	code := status.StatusCode
 	call.err = status
 
 	if limit := rateLimit(status, header, now, call.rateLimits); limit != nil {
@@ -101,7 +110,7 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 	}
 
 	switch {
-	case code == http.StatusUnauthorized && c.authenticated:
+	case code == http.StatusUnauthorized && call.authenticated:
 		call.err = &TokenRejectedError{Status: status}
 	case code >= http.StatusInternalServerError, code == http.StatusRequestTimeout:
 		if d, ok := retryAfter(header, now); ok && call.reads {
@@ -118,7 +127,7 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 // decision to wait it out.
 func (c *Client) limited(call *call, limit *RateLimitError, now time.Time) httpclient.RetryDecision {
 	call.rateLimits++
-	limit.Authenticated = c.authenticated
+	limit.Authenticated = call.authenticated
 	call.err = limit
 
 	return c.wait(call, limit.RetryAt.Sub(now))
