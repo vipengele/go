@@ -243,6 +243,29 @@ func (c sleepClock) Sleep(ctx context.Context, d time.Duration) error {
 	return ctx.Err()
 }
 
+func TestAKeyThatCannotSignFailsTheCallUnsent(t *testing.T) {
+	// crypto/rsa refuses to make and to use a key below 1024 bits, unless rsa1024min is 0.
+	t.Setenv("GODEBUG", "rsa1024min=0")
+
+	small, err := rsa.GenerateKey(rand.Reader, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GODEBUG", "rsa1024min=1")
+
+	s := newAPI(t, map[string]http.HandlerFunc{"GET /app": answer(200, `{"slug":"my-app"}`)})
+
+	_, err = newApp(t, small, s.URL).Slug(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "signing the JWT of the App") {
+		t.Errorf("err = %v, want the failure to sign", err)
+	}
+
+	if got := s.lines(); len(got) != 0 {
+		t.Errorf("sent %v without a JWT", got)
+	}
+}
+
 func TestAJWTIsSignedAfterTheWaitForARateLimit(t *testing.T) {
 	const wait = 30 * time.Minute
 

@@ -46,14 +46,12 @@ func parseKey(key []byte) (*rsa.PrivateKey, error) {
 
 // signJWT returns the JWT, signed with RS256, that authenticates the App id at now.
 func signJWT(key *rsa.PrivateKey, id string, now time.Time) (string, error) {
-	claims, err := json.Marshal(map[string]any{
+	// A string and integers always marshal.
+	claims, _ := json.Marshal(map[string]any{
 		"iss": id,
 		"iat": now.Add(-jwtBackdate).Unix(),
 		"exp": now.Add(jwtLifetime).Unix(),
 	})
-	if err != nil {
-		return "", fmt.Errorf("github: signing the JWT of the App: %w", err)
-	}
 
 	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." +
 		base64.RawURLEncoding.EncodeToString(claims)
