@@ -113,7 +113,7 @@ func (c *Client) refused(call *call, status *StatusError, header http.Header, no
 	case code == http.StatusUnauthorized && call.authenticated:
 		call.err = &TokenRejectedError{Status: status}
 	case code >= http.StatusInternalServerError, code == http.StatusRequestTimeout:
-		if d, ok := retryAfter(header, now); ok && call.reads {
+		if d, ok := retryAfter(header, now); ok && call.reads && c.rateLimitCeiling > 0 {
 			return c.wait(call, d)
 		}
 

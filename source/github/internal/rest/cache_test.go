@@ -187,7 +187,7 @@ func TestCacheThatFailsDoesNotFailTheCall(t *testing.T) {
 
 func TestCacheIsNotWrittenOnceTheContextHasEnded(t *testing.T) {
 	cache := newMapCache()
-	c := newClient(t, "http://api.invalid", WithCache(cache))
+	c := newClient(t, "https://api.invalid", WithCache(cache))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
