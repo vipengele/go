@@ -65,7 +65,7 @@ wrote it.
 | Data | In logs and telemetry |
 |---|---|
 | Opaque internal IDs | allowed |
-| Request URLs, query included | allowed: they carry nothing private, as said below |
+| Request URLs, query included | allowed: they carry nothing private, as said below. Exception: the signed URL a download is redirected to |
 | Credentials, session tokens, reset tokens | never |
 | Contact details, email addresses included | never |
 | Whole request or user objects | only when redacted |
@@ -74,8 +74,9 @@ wrote it.
 - **We assume, and trust, that the URL of a request carries no private information**: no credential, no
   token and no personal data in its userinfo, path, query or fragment. So a URL is logged, named in an
   error, served on `/status` and exported in a span as it is, and no library strips, masks or withholds
-  any part of it. Whoever puts private data in a URL has the defect, and the fix is to send that data in
-  a header or a body. A URL that shows up in a log, an error or a span is not a finding.
+  any part of it, except the signed URL a download is redirected to. Whoever puts private data in a URL
+  has the defect, and the fix is to send that data in a header or a body. A URL that shows up in a log,
+  an error or a span is not a finding, except that signed URL.
 - That covers the URLs of HTTP requests, sent and received. A connection string, such as a database URL or
   a telemetry collector's endpoint, holds a credential by design and stays a secret. So does the signed URL
   GitHub redirects a download to: `github`'s `Download` writes no log record, and its errors name each URL
