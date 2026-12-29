@@ -142,7 +142,10 @@ func TestOnlyAClientHasTheWrites(t *testing.T) {
 		"ParentIssue", "Permission", "PullRequest", "PullRequestFiles", "PullRequestStack", "Query", "QueryPages",
 		"ReleaseByTag", "ReleasePages", "Releases", "ReviewComments", "ReviewThreads", "Reviews", "SubIssues",
 		"Viewer", "WorkflowRun", "WorkflowRuns",
-	}, []string{}
+	}, []string{
+		"CreateFileComment", "CreateIssueComment", "CreateReview", "DeleteReviewComment", "ReplyToReviewComment",
+		"UpdateIssueComment",
+	}
 
 	if got := methodNames(&ReadClient{}); !slices.Equal(got, reading) {
 		t.Errorf("the methods of ReadClient are %v, want the reads %v", got, reading)
