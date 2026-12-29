@@ -45,7 +45,7 @@ func TestAWriteIsSentAgainOnlyAfterARateLimit(t *testing.T) {
 			return err
 		}},
 		"CreateFileComment": {http.StatusCreated, reviewCommentAnswer, func(ctx context.Context, c *Client) error {
-			_, err := c.CreateFileComment(ctx, "o", "r", 3, NewFileComment{Path: "a.go", Body: "b"})
+			_, err := c.CreateFileComment(ctx, "o", "r", 3, NewFileComment{CommitID: "abc", Path: "a.go", Body: "b"})
 			return err
 		}},
 		"CreateIssueComment": {http.StatusCreated, issueCommentAnswer, func(ctx context.Context, c *Client) error {

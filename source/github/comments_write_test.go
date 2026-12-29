@@ -89,22 +89,30 @@ func TestUpdateIssueComment(t *testing.T) {
 }
 
 func TestCreateFileComment(t *testing.T) {
-	for want, comment := range map[string]NewFileComment{
-		`{"commit_id":"abc","path":"a.go","body":"b","subject_type":"file"}`: {CommitID: "abc", Path: "a.go", Body: "b"},
-		`{"path":"a.go","body":"b","subject_type":"file"}`:                   {Path: "a.go", Body: "b"},
-	} {
-		c, requests := accepting(t, http.StatusCreated, reviewCommentAnswer)
+	c, requests := accepting(t, http.StatusCreated, reviewCommentAnswer)
 
-		got, err := c.CreateFileComment(t.Context(), "o", "r", 3, comment)
-		if err != nil {
-			t.Fatal(err)
-		}
+	got, err := c.CreateFileComment(t.Context(), "o", "r", 3, NewFileComment{CommitID: "abc", Path: "a.go", Body: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-		if got.ID != 7 || got.URL != "u" {
-			t.Errorf("CreateFileComment() = %+v", got)
-		}
+	if got.ID != 7 || got.URL != "u" {
+		t.Errorf("CreateFileComment() = %+v", got)
+	}
 
-		wantRequest(t, requests, "POST /repos/o/r/pulls/3/comments "+want)
+	wantRequest(t, requests,
+		`POST /repos/o/r/pulls/3/comments {"commit_id":"abc","path":"a.go","body":"b","subject_type":"file"}`)
+}
+
+func TestAFileCommentWithoutACommitIsNotSent(t *testing.T) {
+	c, requests := accepting(t, http.StatusCreated, reviewCommentAnswer)
+
+	if _, err := c.CreateFileComment(t.Context(), "o", "r", 3, NewFileComment{Path: "a.go", Body: "b"}); err == nil {
+		t.Error("CreateFileComment() sent a comment without a commit")
+	}
+
+	if got := requests(); len(got) != 0 {
+		t.Errorf("requests = %q, want none", got)
 	}
 }
 

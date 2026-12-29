@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,9 +12,9 @@ import (
 )
 
 // A NewFileComment is a comment to make on a whole file of a pull request. CommitID is the commit of
-// the pull request the comment is about.
+// the pull request the comment is about, and is required.
 type NewFileComment struct {
-	CommitID string `json:"commit_id,omitempty"`
+	CommitID string `json:"commit_id"`
 	Path     string `json:"path"`
 	Body     string `json:"body"`
 }
@@ -32,8 +33,12 @@ func (w writes) UpdateIssueComment(ctx context.Context, owner, repo string, id i
 }
 
 // CreateFileComment comments on a whole file of the pull request of number. A review cannot hold such
-// a comment, so each one is a request of its own.
+// a comment, so each one is a request of its own. An empty CommitID is an error, and nothing is sent.
 func (w writes) CreateFileComment(ctx context.Context, owner, repo string, number int, comment NewFileComment) (*ReviewComment, error) {
+	if comment.CommitID == "" {
+		return nil, errors.New("github: the comment has no commit")
+	}
+
 	path := repoPath(owner, repo, "pulls/"+strconv.Itoa(number)+"/comments")
 
 	return send[ReviewComment](ctx, w.rest, http.MethodPost, path, struct {
