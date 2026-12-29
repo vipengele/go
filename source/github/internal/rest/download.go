@@ -107,6 +107,8 @@ func (c *Client) Download(ctx context.Context, rawURL string, w io.Writer, opts 
 		return 0, errors.New("github: the download URL is not valid")
 	case u.User != nil:
 		return 0, errors.New("github: the download URL holds userinfo, and a download sends no credential")
+	case u.Scheme == "" || u.Host == "":
+		return 0, errors.New("github: the download URL is not absolute")
 	}
 
 	call := &call{method: http.MethodGet, path: bareURL(u), reads: true}
@@ -273,11 +275,11 @@ func withoutQueries(err error) error {
 		return newDownloadError(text, err)
 	}
 
-	return newDownloadError("the request failed", err)
+	return newDownloadError("the request failed; its cause is withheld because its text can quote a signed URL", err)
 }
 
-// unquotingCause returns the text of the cause of err that is known to quote nothing of a Location, and
-// whether err has such a cause.
+// unquotingCause returns a text for the cause of err that quotes nothing of a Location, and whether err
+// has a cause that such a text is known for.
 func unquotingCause(err error) (string, bool) {
 	var network *net.OpError
 	if errors.As(err, &network) {
@@ -289,10 +291,16 @@ func unquotingCause(err error) (string, bool) {
 		return certificate.Error(), true
 	}
 
-	for _, known := range []error{io.ErrUnexpectedEOF, io.EOF, context.DeadlineExceeded, context.Canceled} {
+	for _, known := range []error{io.ErrUnexpectedEOF, io.EOF, context.DeadlineExceeded, context.Canceled, http.ErrSchemeMismatch} {
 		if errors.Is(err, known) {
 			return known.Error(), true
 		}
+	}
+
+	// A *url.Error is a net.Error and its text quotes the URL, so the text of a timeout is not used.
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return "the request timed out", true
 	}
 
 	return "", false

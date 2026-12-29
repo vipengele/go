@@ -130,6 +130,23 @@ func TestTheErrorOfARequestQuotesNoSecretOfAURL(t *testing.T) {
 	}
 }
 
+// timeoutError is a net.Error that reports a timeout.
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "handshake of https://a.example/f?sig=ghp_query timed out" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+func TestADownloadOfARelativeURLIsRefusedWithoutQuotingIt(t *testing.T) {
+	c := newClient(t, "http://127.0.0.1:1")
+
+	for _, rawURL := range []string{"/f?sig=ghp_query", "assets.example/f?sig=ghp_query", "https:///f?sig=ghp_query"} {
+		if _, err := download(t, c, rawURL); err == nil || err.Error() != "github: the download URL is not absolute" {
+			t.Errorf("Download(%q) error = %v", rawURL, err)
+		}
+	}
+}
+
 func TestTheErrorOfARequestKeepsTheTextOfAKnownCause(t *testing.T) {
 	refusal := errors.New("not this one")
 
@@ -142,7 +159,9 @@ func TestTheErrorOfARequestKeepsTheTextOfAKnownCause(t *testing.T) {
 		"a closed stream":  {io.EOF, "EOF"},
 		"a cancellation":   {context.Canceled, "context canceled"},
 		"a caller refusal": {&redirectRefusedError{err: fmt.Errorf("https://a.example/f?sig=ghp_query: %w", refusal)}, "https://a.example/f"},
-		"an unknown cause": {refusal, "the request failed"},
+		"a plain answer":   {http.ErrSchemeMismatch, "http: server gave HTTP response to HTTPS client"},
+		"a timeout":        {&url.Error{Op: "Get", URL: "https://a.example/f?sig=ghp_query", Err: timeoutError{}}, "the request timed out"},
+		"an unknown cause": {refusal, "the request failed; its cause is withheld because its text can quote a signed URL"},
 	} {
 		got := withoutQueries(&url.Error{Op: "Get", URL: "https://a.example", Err: tt.cause})
 		if got.Error() != tt.want || !errors.Is(got, tt.cause) {
