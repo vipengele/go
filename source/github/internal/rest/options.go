@@ -133,8 +133,9 @@ func WithMaxResponseBytes(n int64) Option {
 }
 
 // WithCache revalidates reads through cache: a GET sent by Read carries the ETag of the entry for its
-// URL, and a 304 to it is answered with the entry. GitHub spares the rate limit quota for a 304 only
-// to an authenticated client. A nil cache means none, which is the default.
+// URL, and a 304 to it is answered with the entry. The page of a list that names no next page is
+// never stored, and the page at MaxPages is read without the cache. GitHub spares the rate limit
+// quota for a 304 only to an authenticated client. A nil cache means none, which is the default.
 func WithCache(cache Cache) Option {
 	return func(o *options) {
 		o.cache = cache

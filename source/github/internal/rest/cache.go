@@ -62,19 +62,21 @@ func cacheFilter(cache Cache) httpclient.Filter {
 
 // cachedAnswer returns resp, the usable answer to call, with what the cache adds to it: a 304 to the
 // entry becomes a 200 with its body, and a 200 with an ETag replaces the entry unless ctx has ended.
+// A page of a paginated read that names no next page is never stored: a 304 to it says nothing of
+// whether the list has grown past it.
 func (c *Client) cachedAnswer(ctx context.Context, call *call, resp *Response) *Response {
 	switch {
 	case call.url == "":
 	case resp.StatusCode == http.StatusNotModified && call.cached != nil:
 		resp.StatusCode, resp.Body = http.StatusOK, bytes.Clone(call.cached.Body)
 
-		// The pager reads the Link header, which a 304 may leave out. A cached next relation is
-		// restored. A cached Link without one is not: it says where the list ended, and the list
-		// grows while the page stays the same. Without a Link the size of the page decides.
+		// The pager reads the Link header, which a 304 may leave out, so a cached next relation is
+		// restored.
 		if len(resp.Header.Values("Link")) == 0 && hasNext([]string{call.cached.Link}) {
 			resp.Header.Set("Link", call.cached.Link)
 		}
-	case resp.StatusCode == http.StatusOK && resp.Header.Get("ETag") != "" && ctx.Err() == nil:
+	case resp.StatusCode == http.StatusOK && resp.Header.Get("ETag") != "" && ctx.Err() == nil &&
+		(!call.paginated || hasNext(resp.Header.Values("Link"))):
 		// A save that fails is a skipped write: the answer is whole without it.
 		_ = c.cache.Put(ctx, call.url, CachedResponse{
 			ETag: resp.Header.Get("ETag"),

@@ -2,8 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"iter"
 	"net/http"
 	"net/url"
@@ -38,46 +36,23 @@ type Asset struct {
 // LatestRelease returns the release GitHub names the latest of owner/repo, which is neither a draft
 // nor a prerelease. A repository with no such release is ErrNotFound.
 func (r reads) LatestRelease(ctx context.Context, owner, repo string) (*Release, error) {
-	return r.release(ctx, releasesPath(owner, repo)+"/latest")
+	return get[Release](ctx, r.rest, repoPath(owner, repo, "releases/latest"))
 }
 
 // ReleaseByTag returns the release of the tag of owner/repo. A tag with no published release is
 // ErrNotFound.
 func (r reads) ReleaseByTag(ctx context.Context, owner, repo, tag string) (*Release, error) {
-	return r.release(ctx, releasesPath(owner, repo)+"/tags/"+url.PathEscape(tag))
+	return get[Release](ctx, r.rest, repoPath(owner, repo, "releases/tags/"+url.PathEscape(tag)))
 }
 
 // Releases returns every release of owner/repo.
 func (r reads) Releases(ctx context.Context, owner, repo string, opts ListOptions) ([]Release, error) {
-	return rest.List[Release](ctx, r.rest, rest.Request{Method: http.MethodGet, Path: releasesPath(owner, repo)}, opts)
+	return list[Release](ctx, r.rest, repoPath(owner, repo, "releases"), opts)
 }
 
 // ReleasePages is Releases one page at a time: the request of a page is sent only when the caller
 // asks for it, so breaking out of the loop reads no further. It yields an error once, with no
 // releases, and ends. More to read after the MaxPages pages of opts is a *PageLimitError.
 func (r reads) ReleasePages(ctx context.Context, owner, repo string, opts ListOptions) iter.Seq2[[]Release, error] {
-	return rest.Pages[Release](ctx, r.rest, rest.Request{Method: http.MethodGet, Path: releasesPath(owner, repo)}, opts)
-}
-
-func (r reads) release(ctx context.Context, path string) (*Release, error) {
-	resp, err := r.rest.Read(ctx, rest.Request{Method: http.MethodGet, Path: path})
-	if err != nil {
-		return nil, err
-	}
-
-	// Decoding into a pointer tells a null body, which leaves it nil, from a release.
-	var release *Release
-	if err := json.Unmarshal(resp.Body, &release); err != nil {
-		return nil, fmt.Errorf("github: GET %s: %w", path, err)
-	}
-
-	if release == nil {
-		return nil, fmt.Errorf("github: GET %s: the answer is null", path)
-	}
-
-	return release, nil
-}
-
-func releasesPath(owner, repo string) string {
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/releases"
+	return rest.Pages[Release](ctx, r.rest, rest.Request{Method: http.MethodGet, Path: repoPath(owner, repo, "releases")}, opts)
 }

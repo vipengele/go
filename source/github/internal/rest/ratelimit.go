@@ -33,6 +33,10 @@ type call struct {
 	graphQL bool
 	// cacheable lets the answer be revalidated through the Cache.
 	cacheable bool
+	// paginated keeps an answer that names no next page out of the Cache.
+	paginated bool
+	// maxResponseBytes is the Request's own cap on the body, or zero.
+	maxResponseBytes int64
 	// url is the Cache key of a cacheable call, and empty for any other.
 	url string
 	// cached is the entry the request is conditional on, nil when it is on none. It makes a 304 a
@@ -72,7 +76,12 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 	code, header, now := o.Response.StatusCode, o.Response.Header, c.clock.Now()
 
 	if code < http.StatusMultipleChoices || code == http.StatusNotModified && (call.handlesNotModified || call.cached != nil) {
-		body, err := o.Body(c.maxResponseBytes + 1)
+		limit := c.maxResponseBytes
+		if call.maxResponseBytes > 0 {
+			limit = min(limit, call.maxResponseBytes)
+		}
+
+		body, err := o.Body(limit + 1)
 		if err != nil {
 			call.err = call.failed(err)
 
@@ -80,8 +89,8 @@ func (c *Client) decide(o httpclient.RetryOutcome, call *call) httpclient.RetryD
 		}
 
 		call.body, call.err = body, nil
-		if int64(len(body)) > c.maxResponseBytes {
-			call.err = call.failed(&httpclient.ResponseTooLargeError{Limit: c.maxResponseBytes})
+		if int64(len(body)) > limit {
+			call.err = call.failed(&httpclient.ResponseTooLargeError{Limit: limit})
 
 			return httpclient.DoNotRetry()
 		}

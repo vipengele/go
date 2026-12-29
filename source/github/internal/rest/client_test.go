@@ -429,6 +429,47 @@ func TestTimeoutBoundsHeadersAndBody(t *testing.T) {
 	}
 }
 
+// readCounter is a Transport that counts the bytes read of the bodies it answers with.
+type readCounter struct{ n int }
+
+func (c *readCounter) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		resp.Body = &countedBody{ReadCloser: resp.Body, counter: c}
+	}
+
+	return resp, err
+}
+
+type countedBody struct {
+	io.ReadCloser
+	counter *readCounter
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.counter.n += n
+
+	return n, err
+}
+
+func TestARequestCapBelowTheClientCapBoundsWhatIsRead(t *testing.T) {
+	s := newServer(t, answer(200, "0123456789"))
+	counter := &readCounter{}
+	c := newClient(t, s.URL, WithMaxResponseBytes(100), WithHTTPClient(&http.Client{Transport: counter}))
+
+	_, err := c.Read(t.Context(), Request{Method: http.MethodGet, Path: "/x", MaxResponseBytes: 4})
+
+	var large *httpclient.ResponseTooLargeError
+	if !errors.As(err, &large) || large.Limit != 4 {
+		t.Errorf("err = %v, want a *ResponseTooLargeError of 4 bytes", err)
+	}
+
+	if counter.n != 5 {
+		t.Errorf("%d bytes of the body were read, want 5", counter.n)
+	}
+}
+
 func TestMaxResponseBytes(t *testing.T) {
 	const body = "0123456789"
 

@@ -17,7 +17,7 @@ import (
 )
 
 // get sends a GET of path below apiURL with token, through own.
-func get(t *testing.T, token Token, apiURL, path string, own *http.Client) error {
+func anonymousGet(t *testing.T, token Token, apiURL, path string, own *http.Client) error {
 	t.Helper()
 
 	c, err := NewReadClient("tool", token, WithAPIURL(apiURL), WithHTTPClient(own), WithLogger(logging.Discard()))
@@ -70,7 +70,7 @@ func TestATokenStaysOnTheAPIOrigin(t *testing.T) {
 			}))
 			t.Cleanup(api.Close)
 
-			err := get(t, secret, api.URL, "/x", callersClient())
+			err := anonymousGet(t, secret, api.URL, "/x", callersClient())
 
 			var (
 				host   *httpclient.RedirectHostError
@@ -106,7 +106,7 @@ func TestARedirectInsideTheOriginKeepsTheToken(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 
-	if err := get(t, secret, api.URL, "/x", callersClient()); err != nil {
+	if err := anonymousGet(t, secret, api.URL, "/x", callersClient()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +125,7 @@ func TestA401RejectsATokenAndNotAnAnonymousRequest(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		}))
 
-		err := get(t, token, api.URL, "/x", callersClient())
+		err := anonymousGet(t, token, api.URL, "/x", callersClient())
 		api.Close()
 
 		var (
