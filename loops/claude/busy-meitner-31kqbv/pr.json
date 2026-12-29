@@ -236,9 +236,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "No project encodes these types",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:32-34",
@@ -287,9 +288,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing supplies an empty label",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:104-121",
@@ -338,9 +340,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing supplies an empty label",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/issues.go:104-121",
@@ -388,9 +391,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing shipped strips Link",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/page.go:334-336",
@@ -437,13 +441,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-29T04:02:11Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -493,6 +491,22 @@
       "pass": 3,
       "recorded": "2026-12-29T04:02:06Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "61ba8005252a",
+        "7f652442f67d",
+        "b869468f3ab7",
+        "bcbacd69ff7f"
+      ],
+      "head_after": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+      "head_before": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+      "pass": 3,
+      "recorded": "2026-12-29T04:03:01Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
