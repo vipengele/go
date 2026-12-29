@@ -19,6 +19,7 @@ var (
 
 // A StatusError is an answer of GitHub with a status of 300 or above, or the 200 to a GraphQL query
 // whose errors report a rate limit, which only a *RateLimitError wraps.
+// A download makes one of every status but 200, its Path the whole URL without its query.
 type StatusError struct {
 	Method string
 	// Path is the path of the request below the API URL, without its query. That of a URL which is not
