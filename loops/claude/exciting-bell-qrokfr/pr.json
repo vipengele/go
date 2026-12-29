@@ -1,0 +1,17 @@
+{
+  "branch": "claude/exciting-bell-qrokfr",
+  "created": "2026-12-29T03:56:38Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "fe01c2b4fba5ee824de7ece6e3ea254080902c3c",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T03:56:38Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
