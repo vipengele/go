@@ -10,6 +10,7 @@ import (
 
 const (
 	defaultAPIURL                 = "https://api.github.com"
+	defaultWebURL                 = "https://github.com"
 	defaultTimeout                = 30 * time.Second
 	defaultRateLimitCeiling       = time.Minute
 	defaultMaxResponseBytes int64 = 32 << 20
@@ -20,6 +21,7 @@ type Option func(*options)
 
 type options struct {
 	apiURL           string
+	webURL           string
 	httpClient       *http.Client
 	logger           *logging.Logger
 	clock            clock.Clock
@@ -32,6 +34,7 @@ type options struct {
 func defaultOptions() options {
 	return options{
 		apiURL:           defaultAPIURL,
+		webURL:           defaultWebURL,
 		clock:            clock.System(),
 		timeout:          defaultTimeout,
 		rateLimitCeiling: defaultRateLimitCeiling,
@@ -50,9 +53,21 @@ func WithAPIURL(apiURL string) Option {
 	}
 }
 
+// WithWebURL sets the URL web page paths are appended to, https://github.com by default. The pages of
+// a GitHub Enterprise Server are on its own URL, which WithAPIURL does not set. An empty webURL keeps
+// the default.
+func WithWebURL(webURL string) Option {
+	return func(o *options) {
+		if webURL != "" {
+			o.webURL = webURL
+		}
+	}
+}
+
 // WithHTTPClient sends the requests through a copy of client, which is never modified: its
-// Transport, Jar and Timeout apply. Its CheckRedirect is asked only about a redirect the client
-// would follow itself, and can refuse it. A nil client keeps the default.
+// Transport, Jar and Timeout apply, except that a web page is asked for without the Jar. Its
+// CheckRedirect is asked only about a redirect the client would follow itself, and can refuse it. A
+// nil client keeps the default.
 func WithHTTPClient(client *http.Client) Option {
 	return func(o *options) {
 		o.httpClient = client

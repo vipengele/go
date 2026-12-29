@@ -38,9 +38,15 @@ type CachedResponse = rest.CachedResponse
 // apiURL keeps the default.
 func WithAPIURL(apiURL string) Option { return rest.WithAPIURL(apiURL) }
 
+// WithWebURL sets the URL web page paths are appended to, https://github.com by default. The pages of
+// a GitHub Enterprise Server are on its own URL, which WithAPIURL does not set. An empty webURL keeps
+// the default.
+func WithWebURL(webURL string) Option { return rest.WithWebURL(webURL) }
+
 // WithHTTPClient sends the requests through a copy of client, which is never modified: its
-// Transport, Jar and Timeout apply. Its CheckRedirect is asked only about a redirect the client
-// would follow itself, and can refuse it. A nil client keeps the default.
+// Transport, Jar and Timeout apply, except that a web page is asked for without the Jar. Its
+// CheckRedirect is asked only about a redirect the client would follow itself, and can refuse it. A
+// nil client keeps the default.
 func WithHTTPClient(client *http.Client) Option { return rest.WithHTTPClient(client) }
 
 // WithLogger sets the logger that receives one record for each call. A nil logger keeps the default
