@@ -27,7 +27,9 @@ type WorkflowRun struct {
 // WorkflowRuns lists workflow runs of the repository. workflow is the file name of a workflow, such
 // as ci.yml, and limits the list to its runs; headSHA limits it to the runs of that commit. An empty
 // one does not limit. GitHub answers 1000 runs at most to a filtered list, and one that matches more
-// is an error. An unfiltered list of more than 4000 runs needs a larger MaxPages than the default.
+// is an error: a *PageLimitError when it also needs more than MaxPages pages, which a larger
+// MaxPages does not cure. An unfiltered list of more than 4000 runs needs a larger MaxPages than
+// the default.
 func (r reads) WorkflowRuns(ctx context.Context, owner, repo, workflow, headSHA string, opts ListOptions) ([]WorkflowRun, error) {
 	suffix := "actions/runs"
 	if workflow != "" {

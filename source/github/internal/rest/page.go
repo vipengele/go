@@ -26,6 +26,7 @@ type ListOptions struct {
 	// PageSize is how many items one request asks for. Zero means 100.
 	PageSize int
 	// MaxPages is how many pages the call reads before it fails with a *PageLimitError. Zero means 40.
+	// A list with a total_count that needs more pages fails on the first one.
 	MaxPages int
 }
 
