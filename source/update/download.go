@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 
 	"go.vipengele.org/update/internal/minisign"
@@ -75,7 +77,8 @@ func WithProgress(fn func(done, total int64)) DownloadOption {
 // A response other than 200 OK is a [*StatusError], except a 404 when sel is Located, which is a
 // [*AssetNotFoundError] for sel's Tag and the requested asset's name: the URL was constructed,
 // and the asset is not there. An expired deadline is a [*TimeoutError], and a cancelled ctx an
-// error matching [context.Canceled].
+// error matching [context.Canceled]. The error of a failed request names the asset's URL and never
+// the one it was redirected to, whose query can be a credential.
 func (c Config) Download(ctx context.Context, sel Selection, opts ...DownloadOption) (*Archive, error) {
 	r, err := c.resolve()
 	if err != nil {
@@ -286,7 +289,7 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 
 	resp, err := r.HTTPClient.Do(req)
 	if err != nil {
-		return classifyError(asset.URL, err)
+		return classifyError(asset.URL, fmt.Errorf("update: GET %s: %w", asset.URL, withoutRedirectURL(err)))
 	}
 	defer drainAndClose(resp.Body)
 
@@ -298,6 +301,65 @@ func (r Config) get(ctx context.Context, sel Selection, asset Asset, read func(*
 	default:
 		return statusError(asset.URL, resp)
 	}
+}
+
+// requestError stands in for an error of [http.Client.Do], whose text and chain can hold the signed
+// URL an asset request is redirected to. It matches with errors.Is what that error matches, and
+// unwraps to nothing, so that errors.As finds no [*url.Error]. The error is reached through a
+// function, which no formatting verb or reflecting logger looks into.
+type requestError struct {
+	text    string
+	timeout bool
+	is      func(target error) bool
+}
+
+func (e *requestError) Error() string { return e.text }
+
+func (e *requestError) Is(target error) bool { return e.is(target) }
+
+// Timeout and Temporary make a requestError a [net.Error], which [classifyError] asks for a timeout.
+func (e *requestError) Timeout() bool { return e.timeout }
+
+func (e *requestError) Temporary() bool { return e.timeout }
+
+// withoutRedirectURL returns the error to report for err, the failure of a request, with nothing of
+// a URL the request was redirected to in its text or its chain.
+func withoutRedirectURL(err error) error {
+	var netErr net.Error
+
+	return &requestError{
+		text:    unquotingCause(err),
+		timeout: errors.As(err, &netErr) && netErr.Timeout(),
+		is:      func(target error) bool { return errors.Is(err, target) },
+	}
+}
+
+// unquotingCause returns a text for the cause of err that quotes nothing of a URL. Only the text of a
+// cause known to quote none is kept: that of a Location that does not parse quotes it whole.
+func unquotingCause(err error) string {
+	var network *net.OpError
+	if errors.As(err, &network) {
+		return network.Error()
+	}
+
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &certificate) {
+		return certificate.Error()
+	}
+
+	for _, known := range []error{io.ErrUnexpectedEOF, io.EOF, context.DeadlineExceeded, context.Canceled, http.ErrSchemeMismatch} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+
+	// A [*url.Error] is a net.Error and its text quotes the URL, so the text of a timeout is not used.
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return "the request timed out"
+	}
+
+	return "the request failed; its cause is withheld because its text can quote a signed URL"
 }
 
 // expectedSize returns the length resp announces for asset: its Content-Length when it has one,

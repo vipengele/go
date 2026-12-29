@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -350,6 +353,134 @@ func TestDownloadFollowsRedirects(t *testing.T) {
 		if got := f.count(p); got != 1 {
 			t.Errorf("requests to %s = %d, want 1", p, got)
 		}
+	}
+}
+
+// assertNoSecret fails the test when secret is in the text of err, of an error in its chain, or in
+// what a formatting verb prints of one.
+func assertNoSecret(t *testing.T, err error, secret string) {
+	t.Helper()
+
+	for _, text := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+		if strings.Contains(text, secret) {
+			t.Errorf("%T holds the secret: %s", err, text)
+		}
+	}
+
+	switch e := err.(type) { //nolint:errorlint // the chain is walked one error at a time
+	case interface{ Unwrap() error }:
+		if next := e.Unwrap(); next != nil {
+			assertNoSecret(t, next, secret)
+		}
+	case interface{ Unwrap() []error }:
+		for _, next := range e.Unwrap() {
+			assertNoSecret(t, next, secret)
+		}
+	}
+}
+
+func TestDownloadErrorHoldsNoRedirectURL(t *testing.T) {
+	t.Parallel()
+
+	const (
+		secret = "s3cr3t"
+		query  = "?sig=" + secret
+	)
+
+	// A listener closed at once leaves a port that refuses connections.
+	l, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // nothing to cancel
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		location string
+		// dialErr, when set, is the error of connecting to the closed port.
+		dialErr     error
+		wantText    string
+		wantIs      error
+		wantTimeout bool
+	}{
+		{name: "refused connection", location: "http://" + closed + "/asset" + query, wantText: "dial tcp " + closed},
+		{
+			name:        "network timeout",
+			location:    "http://" + closed + "/asset" + query,
+			dialErr:     &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded},
+			wantText:    "timed out",
+			wantIs:      os.ErrDeadlineExceeded,
+			wantTimeout: true,
+		},
+		{
+			name:        "expired deadline",
+			location:    "http://" + closed + "/asset" + query,
+			dialErr:     context.DeadlineExceeded,
+			wantText:    "timed out",
+			wantIs:      context.DeadlineExceeded,
+			wantTimeout: true,
+		},
+		{
+			name:     "cancellation",
+			location: "http://" + closed + "/asset" + query,
+			dialErr:  context.Canceled,
+			wantText: "context canceled",
+			wantIs:   context.Canceled,
+		},
+		{name: "Location that does not parse", location: "http://[::1/asset" + query, wantText: "its cause is withheld"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeRelease(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", tc.location)
+				w.WriteHeader(http.StatusFound)
+			})
+			dir := t.TempDir()
+			cfg := f.config(t, dir)
+			cfg.HTTPClient = &http.Client{Transport: &http.Transport{
+				DisableKeepAlives: true,
+				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					if addr == closed && tc.dialErr != nil {
+						return nil, tc.dialErr
+					}
+
+					return (&net.Dialer{}).DialContext(ctx, network, addr)
+				},
+			}}
+
+			a, err := cfg.Download(context.Background(), f.selection())
+			if err == nil {
+				_ = a.Close()
+				t.Fatal("Download() error = nil, want one")
+			}
+
+			assertNoSecret(t, err, secret)
+
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				t.Errorf("err = %v, want no *url.Error in its chain", err)
+			}
+			if want := "update: GET " + f.url(dlArchivePath) + ": "; !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %q, want the prefix %q", err, want)
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("err = %q, want it to hold %q", err, tc.wantText)
+			}
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+				t.Errorf("errors.Is(%v, %v) = false, want true", err, tc.wantIs)
+			}
+			var timeoutErr *TimeoutError
+			if got := errors.As(err, &timeoutErr); got != tc.wantTimeout {
+				t.Errorf("err = %v, is a *TimeoutError = %t, want %t", err, got, tc.wantTimeout)
+			}
+			assertDirEmpty(t, dir)
+		})
 	}
 }
 

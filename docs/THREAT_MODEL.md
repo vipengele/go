@@ -80,9 +80,8 @@ wrote it.
 - That covers the URLs of HTTP requests, sent and received. A connection string, such as a database URL or
   a telemetry collector's endpoint, holds a credential by design and stays a secret. So does the signed URL
   GitHub redirects a download to: `github`'s `Download` writes no log record, and its errors name each URL
-  without its query, fragment and userinfo. `update` does not
-  keep this rule: the error of a failed asset request names the redirected URL with its query, which is a
-  defect and not an accepted risk.
+  without its query, fragment and userinfo. `update`'s download errors name the asset URL, not the
+  redirected one.
 - **Library code never logs what the table forbids. The application's redaction rules cover what the
   application passes in.**
 - **A function that takes an ID assumes it is opaque**, so the ID may be logged. Passing an email address, a
