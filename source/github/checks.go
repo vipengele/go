@@ -3,8 +3,10 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"net/http"
 	"net/url"
+
+	"go.vipengele.org/github/internal/rest"
 )
 
 // maxCheckSuites is the number of check suites of a ref that GitHub lists check runs of: the most
@@ -50,33 +52,12 @@ func (c *CheckRun) UnmarshalJSON(data []byte) error {
 
 // CheckRuns lists the latest check runs of the commit sha names. GitHub lists the runs of the 1000
 // most recent check suites only, so after the runs one more request reads how many suites the commit
-// has. A count of 1000 or more is an *IncompleteListError: the list may be cut. An answer with no count
-// is an error too.
+// has. A count of 1000 or more is an *IncompleteListError with that Limit: the list may be cut. An
+// answer with no count is an error too.
 func (r reads) CheckRuns(ctx context.Context, owner, repo, sha string, opts ListOptions) ([]CheckRun, error) {
-	commit := "commits/" + url.PathEscape(sha)
-	path := repoPath(owner, repo, commit+"/check-runs")
+	commit := repoPath(owner, repo, "commits/"+url.PathEscape(sha))
+	request := rest.Request{Method: http.MethodGet, Path: commit + "/check-runs?filter=latest"}
+	suites := rest.Cap{Limit: maxCheckSuites, Of: commit + "/check-suites"}
 
-	runs, err := listWrapped[CheckRun](ctx, r.rest, path+"?filter=latest", "check_runs", opts)
-	if err != nil {
-		return nil, err
-	}
-
-	suitesPath := repoPath(owner, repo, commit+"/check-suites?per_page=1")
-
-	suites, err := get[struct {
-		TotalCount *int `json:"total_count"`
-	}](ctx, r.rest, suitesPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if suites.TotalCount == nil {
-		return nil, fmt.Errorf("github: get %s: the answer holds no total_count, so the list of check runs may be cut", suitesPath)
-	}
-
-	if *suites.TotalCount >= maxCheckSuites {
-		return nil, &IncompleteListError{Path: path, Limit: maxCheckSuites}
-	}
-
-	return runs, nil
+	return rest.ListWrappedCapped[CheckRun](ctx, r.rest, request, "check_runs", suites, opts)
 }

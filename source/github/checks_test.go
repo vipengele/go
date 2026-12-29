@@ -87,6 +87,39 @@ func TestCheckRunsThatMayBeCutAreAnError(t *testing.T) {
 	}
 }
 
+// The runs of a commit past the suite limit can also fall short of their total_count or need more
+// than MaxPages pages; the limit is the reason a second read cannot help.
+func TestCheckRunsPastTheSuiteLimitNameItWhateverElseFails(t *testing.T) {
+	for name, runs := range map[string]string{
+		"fewer runs than the total": `{"total_count": 1500, "check_runs": [{"name": "build"}]}`,
+		"more pages than the limit": `{"total_count": 5000, "check_runs": [{"name": "build"}]}`,
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/check-suites") {
+				_, _ = io.WriteString(w, `{"total_count": 1200}`)
+				return
+			}
+
+			_, _ = io.WriteString(w, runs)
+		}))
+		t.Cleanup(s.Close)
+
+		c, err := NewReadClient("tool", "", WithAPIURL(s.URL), WithLogger(logging.Discard()))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := c.CheckRuns(t.Context(), "o", "r", "abc", ListOptions{})
+
+		var incomplete *IncompleteListError
+
+		want := IncompleteListError{Path: "/repos/o/r/commits/abc/check-runs", Limit: 1000}
+		if got != nil || !errors.As(err, &incomplete) || *incomplete != want {
+			t.Errorf("%s: CheckRuns() = %+v, %v, want %+v", name, got, err, want)
+		}
+	}
+}
+
 func TestCheckRunsPastThePageLimitAreAnError(t *testing.T) {
 	c, _ := answering(t, `{"total_count": 2, "check_runs": [{"name": "build"}]}`)
 

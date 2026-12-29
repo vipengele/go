@@ -31,7 +31,8 @@ type PageLimitError = rest.PageLimitError
 
 // An IncompleteListError is a list whose items are not as many as its total_count says, or whose
 // pages differ in a field that describes the whole list, as happens when it changes while it is read.
-// It is also a list that may be cut at the most entries GitHub covers in it, which Limit gives.
+// It is also a list that may be cut at the most entries GitHub covers in it, which Limit gives: reading
+// that one again, or with a larger MaxPages, does not help.
 type IncompleteListError = rest.IncompleteListError
 
 // A GraphQLError is an answer to a GraphQL query that reports errors or holds no data. A rate limit

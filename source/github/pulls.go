@@ -3,8 +3,11 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
+
+	"go.vipengele.org/github/internal/rest"
 )
 
 // maxPullRequestFiles is the most files GitHub lists for a pull request. It ends the list there
@@ -88,18 +91,9 @@ func (r reads) PullRequestStack(ctx context.Context, owner, repo string, number 
 }
 
 // PullRequestFiles lists the files the pull request of number changes. GitHub lists 3000 at most, so
-// a list of that length is an *IncompleteListError: it cannot be told from a list that is cut.
+// a list of that length is an *IncompleteListError with that Limit: it cannot be told from a list that is cut.
 func (r reads) PullRequestFiles(ctx context.Context, owner, repo string, number int, opts ListOptions) ([]PullRequestFile, error) {
 	path := repoPath(owner, repo, "pulls/"+strconv.Itoa(number)+"/files")
 
-	files, err := list[PullRequestFile](ctx, r.rest, path, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(files) >= maxPullRequestFiles {
-		return nil, &IncompleteListError{Path: path, Limit: maxPullRequestFiles}
-	}
-
-	return files, nil
+	return rest.ListCapped[PullRequestFile](ctx, r.rest, rest.Request{Method: http.MethodGet, Path: path}, maxPullRequestFiles, opts)
 }

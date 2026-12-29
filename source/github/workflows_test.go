@@ -1,9 +1,17 @@
 package github
 
 import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"go.vipengele.org/commons/logging"
 )
 
 const workflowRunAnswer = `{
@@ -55,6 +63,63 @@ func TestWorkflowRuns(t *testing.T) {
 			c, _ = answering(t, `{"total_count": 2, "workflow_runs": [`+workflowRunAnswer+`]}`)
 			got, err = c.WorkflowRuns(t.Context(), "o", "r", tc.workflow, tc.headSHA, ListOptions{PageSize: 1, MaxPages: 1})
 			wantPageLimit(t, len(got), err)
+		})
+	}
+}
+
+// GitHub serves 1000 runs of a commit and ends the list there.
+func TestWorkflowRunsAtGitHubsCapAreAnError(t *testing.T) {
+	const runs = "/repos/o/r/actions/runs"
+
+	for name, tc := range map[string]struct {
+		workflow, headSHA string
+		matching          int
+		opts              ListOptions
+		path              string
+	}{
+		"below the cap":                    {"", "abc", 999, ListOptions{}, ""},
+		"at the cap":                       {"", "abc", 1000, ListOptions{}, runs},
+		"past the cap":                     {"", "abc", 1500, ListOptions{}, runs},
+		"past the cap and the page limit":  {"", "abc", 5000, ListOptions{}, runs},
+		"past the cap with more pages":     {"", "abc", 5000, ListOptions{MaxPages: 100}, runs},
+		"past the cap of a workflow":       {"ci.yml", "abc", 1500, ListOptions{}, "/repos/o/r/actions/workflows/ci.yml/runs"},
+		"no commit":                        {"", "", 1500, ListOptions{}, ""},
+		"no commit but a workflow is read": {"ci.yml", "", 1500, ListOptions{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				served := tc.matching
+				if r.URL.Query().Has("head_sha") {
+					served = min(served, 1000)
+				}
+
+				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				size := max(0, min(100, served-(page-1)*100))
+				items := strings.TrimSuffix(strings.Repeat("{},", size), ",")
+				_, _ = fmt.Fprintf(w, `{"total_count": %d, "workflow_runs": [%s]}`, tc.matching, items)
+			}))
+			t.Cleanup(s.Close)
+
+			c, err := NewReadClient("tool", "", WithAPIURL(s.URL), WithLogger(logging.Discard()))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := c.WorkflowRuns(t.Context(), "o", "r", tc.workflow, tc.headSHA, tc.opts)
+			if tc.path == "" {
+				if err != nil || len(got) != tc.matching {
+					t.Errorf("%d runs, err = %v, want %d", len(got), err, tc.matching)
+				}
+
+				return
+			}
+
+			var incomplete *IncompleteListError
+
+			want := IncompleteListError{Path: tc.path, Limit: 1000}
+			if got != nil || !errors.As(err, &incomplete) || *incomplete != want {
+				t.Errorf("%d runs, err = %v, want %+v", len(got), err, want)
+			}
 		})
 	}
 }

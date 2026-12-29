@@ -266,6 +266,65 @@ func TestListWrappedTotalPastPageLimit(t *testing.T) {
 	}
 }
 
+func TestListCappedStopsAtItsLimit(t *testing.T) {
+	s := newServer(t, answer(200, `[1,2]`))
+
+	// The limit of the Cap is reached on the page that is also the last one MaxPages allows.
+	items, err := ListCapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x?a=1"}, 4,
+		ListOptions{PageSize: 2, MaxPages: 2})
+
+	want := &IncompleteListError{Path: "/x", Limit: 4}
+	if items != nil || !reflect.DeepEqual(err, error(want)) {
+		t.Errorf("items = %v, err = %v, want %v", items, err, want)
+	}
+
+	if got := len(s.received()); got != 2 {
+		t.Errorf("server got %d requests, want 2", got)
+	}
+}
+
+func TestListWrappedCappedByAnotherList(t *testing.T) {
+	whole := answer(200, `{"total_count":1,"runs":[1]}`)
+	short := answer(200, `{"total_count":2,"runs":[1]}`)
+	below := answer(200, `{"total_count":2}`)
+	reached := answer(200, `{"total_count":3}`)
+
+	for name, tt := range map[string]struct {
+		list, count http.HandlerFunc
+		items       []int
+		requests    int
+		err         string
+	}{
+		"a whole list below the limit": {whole, below, []int{1}, 2, ""},
+		"a whole list at the limit":    {whole, reached, nil, 2, "github: list /x: incomplete: may be cut, GitHub covers at most 3"},
+		"a short list below the limit": {short, below, nil, 2, "github: list /x: incomplete: want 2 items, got 1"},
+		"a short list at the limit":    {short, reached, nil, 2, "github: list /x: incomplete: may be cut, GitHub covers at most 3"},
+		"no count":                     {whole, answer(200, `{}`), nil, 2, "github: count /y: the answer holds no total_count"},
+		"a refused count":              {whole, answer(404, ""), nil, 2, "github: GET /y: status 404: Not Found"},
+		"a refused list":               {answer(404, ""), reached, nil, 1, "github: GET /x: status 404: Not Found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, tt.list, tt.count)
+
+			items, err := ListWrappedCapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs",
+				Cap{Limit: 3, Of: "/y"}, ListOptions{})
+
+			message := ""
+			if err != nil {
+				message = err.Error()
+			}
+
+			if !reflect.DeepEqual(items, tt.items) || message != tt.err {
+				t.Errorf("items = %#v, err = %q, want %#v, %q", items, message, tt.items, tt.err)
+			}
+
+			if got := len(s.received()); got != tt.requests {
+				t.Errorf("server got %d requests, want %d", got, tt.requests)
+			}
+		})
+	}
+}
+
 func TestDecodeWrappedFailsEmpty(t *testing.T) {
 	for name, body := range map[string]string{
 		"a body that is no object": `[]`,

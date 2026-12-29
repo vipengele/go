@@ -25,8 +25,8 @@ golangci-lint run
   a string about the whole list. A list never has a loop of its own: every page is read or the call fails.
 - A GraphQL connection is read through `connection.page`, which refuses a null page or node, and a
   GraphQL author through `graphQLActor.actor`, which spells a bot as REST does.
-- `ListWrapped` fails when fewer items can be read than `total_count` says, as may happen where
-  GitHub caps results (filtered workflow runs).
+- A list GitHub ends at a cap goes through `rest.ListCapped` or `rest.ListWrappedCapped`, which fail it
+  with the cap as `Limit`. No endpoint checks a cap itself.
 - A GraphQL query goes through `Query` or `QueryPages`, never a hand-written document, and no
   mutation is exported.
 - A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write.

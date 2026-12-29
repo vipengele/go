@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -49,10 +50,37 @@ func (o ListOptions) withDefaults() (ListOptions, error) {
 	return o, nil
 }
 
+// A Cap is the most entries GitHub covers in a list. GitHub ends the list there without saying so, so
+// a list that reaches its Cap cannot be told from one that is cut: a call given a Cap fails it with an
+// *IncompleteListError that holds the Limit, whatever else the pages show. The zero Cap is none.
+type Cap struct {
+	// Limit is how many entries GitHub covers.
+	Limit int
+	// Of is the path of the list whose entries the Limit counts, one GitHub answers with a
+	// total_count, when they are not the items of the capped list itself. It holds no query.
+	Of string
+}
+
+// check returns the error for the list at path when count, the entries the Limit counts, reaches it.
+func (l Cap) check(path string, count int) error {
+	if l.Limit > 0 && count >= l.Limit {
+		return &IncompleteListError{Path: path, Limit: l.Limit}
+	}
+
+	return nil
+}
+
 // List reads every page of the list r names, one that GitHub answers as a JSON array. r.Path holds no
 // page or per_page. An empty list is an empty slice that is not nil.
 func List[T any](ctx context.Context, c *Client, r Request, opts ListOptions) ([]T, error) {
+	return ListCapped[T](ctx, c, r, 0, opts)
+}
+
+// ListCapped is List for a list of which GitHub answers limit items at most, as Cap describes. It
+// reads no page after the one that reaches the limit.
+func ListCapped[T any](ctx context.Context, c *Client, r Request, limit int, opts ListOptions) ([]T, error) {
 	path := requestPath(c.apiURL, r.Path)
+	read := 0
 
 	return paginate(ctx, c, r, opts, func(body []byte) ([]T, error) {
 		var items []T
@@ -65,6 +93,11 @@ func List[T any](ctx context.Context, c *Client, r Request, opts ListOptions) ([
 			return nil, fmt.Errorf("github: list %s: the answer is null", path)
 		}
 
+		read += len(items)
+		if err := (Cap{Limit: limit}).check(path, read); err != nil {
+			return nil, err
+		}
+
 		return items, nil
 	})
 }
@@ -73,9 +106,61 @@ func List[T any](ctx context.Context, c *Client, r Request, opts ListOptions) ([
 // number under total_count, such as check_runs. It fails with an *IncompleteListError unless every
 // page names the same total_count and the items read are that many.
 func ListWrapped[T any](ctx context.Context, c *Client, r Request, key string, opts ListOptions) ([]T, error) {
-	items, _, err := ListWrappedWith[T](ctx, c, r, key, "", opts)
+	return ListWrappedCapped[T](ctx, c, r, key, Cap{}, opts)
+}
+
+// ListWrappedCapped is ListWrapped for a list with a Cap. The total_count of a page is held against a
+// Limit that counts the items, before any other check of the page. The entries of an Of are counted
+// after the list is read, since one added in between can push another out of the list.
+func ListWrappedCapped[T any](ctx context.Context, c *Client, r Request, key string, limit Cap, opts ListOptions) ([]T, error) {
+	if limit.Of == "" {
+		items, _, err := listWrapped[T](ctx, c, r, key, "", limit, opts)
+
+		return items, err
+	}
+
+	items, _, err := listWrapped[T](ctx, c, r, key, "", Cap{}, opts)
+
+	// A list past its Cap can also show too few items or need too many pages. Neither error tells the
+	// caller that reading it again cannot help.
+	var (
+		incomplete *IncompleteListError
+		pages      *PageLimitError
+	)
+	if err != nil && !errors.As(err, &incomplete) && !errors.As(err, &pages) {
+		return nil, err
+	}
+
+	count, countErr := readTotal(ctx, c, limit.Of)
+	if countErr != nil {
+		return nil, countErr
+	}
+
+	if err := limit.check(requestPath(c.apiURL, r.Path), count); err != nil {
+		return nil, err
+	}
 
 	return items, err
+}
+
+// readTotal returns the total_count of the list at path.
+func readTotal(ctx context.Context, c *Client, path string) (int, error) {
+	resp, err := c.Read(ctx, Request{Method: http.MethodGet, Path: path, Query: url.Values{"per_page": {"1"}}})
+	if err != nil {
+		return 0, err
+	}
+
+	var answer map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Body, &answer); err != nil {
+		return 0, fmt.Errorf("github: count %s: %w", path, err)
+	}
+
+	total, err := decodeTotal(answer)
+	if err != nil {
+		return 0, fmt.Errorf("github: count %s: %w", path, err)
+	}
+
+	return total, nil
 }
 
 // ListWrappedWith is ListWrapped for an answer that also holds a string under field, which describes
@@ -83,6 +168,11 @@ func ListWrapped[T any](ctx context.Context, c *Client, r Request, key string, o
 // string than the first. An empty field reads none and returns "". It fails with a *PageLimitError on
 // the first page when the total_count of that page needs more than MaxPages pages.
 func ListWrappedWith[T any](ctx context.Context, c *Client, r Request, key, field string, opts ListOptions) ([]T, string, error) {
+	return listWrapped[T](ctx, c, r, key, field, Cap{}, opts)
+}
+
+// listWrapped is ListWrappedWith for a list whose items limit counts.
+func listWrapped[T any](ctx context.Context, c *Client, r Request, key, field string, limit Cap, opts ListOptions) ([]T, string, error) {
 	path := requestPath(c.apiURL, r.Path)
 
 	opts, err := opts.withDefaults()
@@ -100,6 +190,10 @@ func ListWrappedWith[T any](ctx context.Context, c *Client, r Request, key, fiel
 		items, count, err := decodeWrapped[T](body, key)
 		if err != nil {
 			return nil, fmt.Errorf("github: list %s: %w", path, err)
+		}
+
+		if err := limit.check(path, count); err != nil {
+			return nil, err
 		}
 
 		if total == nil {
@@ -171,9 +265,9 @@ func decodeWrapped[T any](body []byte, key string) ([]T, int, error) {
 		return nil, 0, err
 	}
 
-	var total *int
-	if err := json.Unmarshal(answer["total_count"], &total); err != nil || total == nil {
-		return nil, 0, errors.New("the answer holds no total_count")
+	total, err := decodeTotal(answer)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	raw, ok := answer[key]
@@ -190,7 +284,17 @@ func decodeWrapped[T any](body []byte, key string) ([]T, int, error) {
 		return nil, 0, fmt.Errorf("%s is null", key)
 	}
 
-	return items, *total, nil
+	return items, total, nil
+}
+
+// decodeTotal returns the total_count of answer, which it requires.
+func decodeTotal(answer map[string]json.RawMessage) (int, error) {
+	var total *int
+	if err := json.Unmarshal(answer["total_count"], &total); err != nil || total == nil {
+		return 0, errors.New("the answer holds no total_count")
+	}
+
+	return *total, nil
 }
 
 // paginate reads the pages of r, from 1, and joins what decode returns for each. The Link header says
