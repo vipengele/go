@@ -1,0 +1,17 @@
+{
+  "branch": "claude/happy-lovelace-wo0loz",
+  "created": "2026-12-29T12:55:42Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "ea0b3bcca9e571ed4513e78679715e549aefb403",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T12:55:42Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
