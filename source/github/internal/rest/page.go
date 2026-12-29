@@ -72,9 +72,20 @@ func List[T any](ctx context.Context, c *Client, r Request, opts ListOptions) ([
 // number under total_count, such as check_runs. It fails with an *IncompleteListError unless every
 // page names the same total_count and the items read are that many.
 func ListWrapped[T any](ctx context.Context, c *Client, r Request, key string, opts ListOptions) ([]T, error) {
+	items, _, err := ListWrappedWith[T](ctx, c, r, key, "", opts)
+
+	return items, err
+}
+
+// ListWrappedWith is ListWrapped for an answer that also holds a string under field, which describes
+// the whole list, and returns it. It fails with an *IncompleteListError when a page holds another
+// string than the first. An empty field reads none and returns "".
+func ListWrappedWith[T any](ctx context.Context, c *Client, r Request, key, field string, opts ListOptions) ([]T, string, error) {
 	path := requestPath(c.apiURL, r.Path)
 
 	var total *int
+
+	var value *string
 
 	read := 0
 
@@ -92,19 +103,53 @@ func ListWrapped[T any](ctx context.Context, c *Client, r Request, key string, o
 			return nil, &IncompleteListError{Path: path, Want: *total, Got: count}
 		}
 
+		if field != "" {
+			got, err := decodeString(body, field)
+			if err != nil {
+				return nil, fmt.Errorf("github: list %s: %w", path, err)
+			}
+
+			if value == nil {
+				value = &got
+			}
+
+			if got != *value {
+				return nil, &IncompleteListError{Path: path, Changed: field}
+			}
+		}
+
 		read += len(items)
 
 		return items, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if read != *total {
-		return nil, &IncompleteListError{Path: path, Want: *total, Got: read}
+		return nil, "", &IncompleteListError{Path: path, Want: *total, Got: read}
 	}
 
-	return items, nil
+	if value == nil {
+		return items, "", nil
+	}
+
+	return items, *value, nil
+}
+
+// decodeString returns the string under field of body, which it requires.
+func decodeString(body []byte, field string) (string, error) {
+	var answer map[string]json.RawMessage
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return "", err
+	}
+
+	var value *string
+	if err := json.Unmarshal(answer[field], &value); err != nil || value == nil {
+		return "", fmt.Errorf("the answer holds no %s", field)
+	}
+
+	return *value, nil
 }
 
 // decodeWrapped returns the items under key and the total_count of body, both of which it requires.

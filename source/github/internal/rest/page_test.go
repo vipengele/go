@@ -197,6 +197,41 @@ func TestListWrapped(t *testing.T) {
 	}
 }
 
+func TestListWrappedWith(t *testing.T) {
+	first := answer(200, `{"state":"a","total_count":2,"runs":[1]}`, "Link", `<u>; rel="next"`)
+
+	for name, tt := range map[string]struct {
+		second string
+		items  []int
+		state  string
+		err    string
+	}{
+		"the same field": {`{"state":"a","total_count":2,"runs":[2]}`, []int{1, 2}, "a", ""},
+		"a changed field": {
+			`{"state":"b","total_count":2,"runs":[2]}`, nil, "",
+			"github: list /x: incomplete: state changed between pages",
+		},
+		"no field":     {`{"total_count":2,"runs":[2]}`, nil, "", "github: list /x: the answer holds no state"},
+		"a null field": {`{"state":null,"total_count":2,"runs":[2]}`, nil, "", "github: list /x: the answer holds no state"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t, first, answer(200, tt.second))
+
+			items, state, err := ListWrappedWith[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"},
+				"runs", "state", ListOptions{})
+
+			message := ""
+			if err != nil {
+				message = err.Error()
+			}
+
+			if !reflect.DeepEqual(items, tt.items) || state != tt.state || message != tt.err {
+				t.Errorf("items = %#v, state = %q, err = %v", items, state, err)
+			}
+		})
+	}
+}
+
 func TestDecodeWrappedFailsEmpty(t *testing.T) {
 	for name, body := range map[string]string{
 		"a body that is no object": `[]`,

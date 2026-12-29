@@ -29,8 +29,8 @@ type TokenRejectedError = rest.TokenRejectedError
 // GraphQL query with more to read after the MaxPages pages of its QueryPages call, whose PageSize is 0.
 type PageLimitError = rest.PageLimitError
 
-// An IncompleteListError is a list whose items are not as many as its total_count says, as happens
-// when the list changes while it is read.
+// An IncompleteListError is a list whose items are not as many as its total_count says, or whose
+// pages differ in a field that describes the whole list, as happens when it changes while it is read.
 type IncompleteListError = rest.IncompleteListError
 
 // A GraphQLError is an answer to a GraphQL query that reports errors or holds no data. A rate limit

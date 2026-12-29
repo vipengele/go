@@ -38,3 +38,8 @@ func get[T any](ctx context.Context, c *rest.Client, path string) (*T, error) {
 func list[T any](ctx context.Context, c *rest.Client, path string, opts ListOptions) ([]T, error) {
 	return rest.List[T](ctx, c, rest.Request{Method: http.MethodGet, Path: path}, opts)
 }
+
+// listWrapped is list for a list GitHub answers as an object holding the items under key.
+func listWrapped[T any](ctx context.Context, c *rest.Client, path, key string, opts ListOptions) ([]T, error) {
+	return rest.ListWrapped[T](ctx, c, rest.Request{Method: http.MethodGet, Path: path}, key, opts)
+}
