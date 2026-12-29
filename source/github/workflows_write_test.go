@@ -1,7 +1,10 @@
 package github
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +35,44 @@ func TestADispatchAnsweredWithNoRunIsAZeroRun(t *testing.T) {
 
 	wantRequest(t, requests,
 		`POST /repos/o/r/actions/workflows/ci.yml/dispatches {"ref":"main","return_run_details":true}`)
+}
+
+// GitHub Enterprise Server 3.20 and earlier know only ref and inputs in the body of a dispatch and
+// refuse any other key with a 400.
+func TestADispatchWithNoRunDetailsIsAcceptedByAServerThatRefusesTheKey(t *testing.T) {
+	var accepted []string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+
+		if strings.Contains(string(body), "return_run_details") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		accepted = append(accepted, string(body))
+
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	c, err := NewClient("test", Token("t"), WithAPIURL(server.URL+"/api/v3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := c.DispatchWorkflow(t.Context(), "o", "r", "ci.yml",
+		WorkflowDispatch{Ref: "main", Inputs: map[string]string{"k": "v"}, NoRunDetails: true})
+	if err != nil || got != (DispatchedRun{}) {
+		t.Errorf("DispatchWorkflow() = %+v, %v, want a zero run", got, err)
+	}
+
+	if want := `{"ref":"main","inputs":{"k":"v"}}`; len(accepted) != 1 || accepted[0] != want {
+		t.Errorf("accepted bodies = %q, want only %s", accepted, want)
+	}
 }
 
 func TestADispatchWhoseAnswerIsNotJSONIsAnError(t *testing.T) {
