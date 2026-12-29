@@ -84,7 +84,8 @@
         "direct",
         "stop"
       ],
-      "pass": 1
+      "pass": 1,
+      "relay_run": 52525544086
     }
   ],
   "steps": [
