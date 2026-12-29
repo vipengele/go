@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -87,4 +88,149 @@ func ExampleWithCache() {
 
 	fmt.Println(client != nil)
 	// Output: true
+}
+
+func ExampleReadClient_LatestRelease() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	release, err := client.LatestRelease(context.Background(), "owner", "repo")
+
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		fmt.Println("no release")
+	case err != nil:
+		fmt.Println(err)
+	default:
+		fmt.Println(release.TagName, len(release.Assets))
+	}
+}
+
+func ExampleReadClient_ReleaseByTag() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	release, err := client.ReleaseByTag(context.Background(), "owner", "repo", "v1.2.3")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(release.Name, release.PublishedAt)
+}
+
+func ExampleReadClient_Releases() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	releases, err := client.Releases(context.Background(), "owner", "repo", github.ListOptions{})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(len(releases))
+}
+
+// Breaking out of the loop reads no further page.
+func ExampleReadClient_ReleasePages() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	for page, err := range client.ReleasePages(context.Background(), "owner", "repo", github.ListOptions{PageSize: 30}) {
+		if err != nil {
+			fmt.Println(err)
+
+			return
+		}
+
+		for _, release := range page {
+			if !release.Draft && !release.Prerelease {
+				fmt.Println(release.TagName)
+
+				return
+			}
+		}
+	}
+}
+
+// The API is asked only when the web page names no release.
+func ExampleReadClient_LatestReleaseTag() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	ctx := context.Background()
+	tag, _, err := client.LatestReleaseTag(ctx, "owner", "repo")
+
+	var unexpected *github.UnexpectedRedirectError
+	if errors.As(err, &unexpected) {
+		var release *github.Release
+		if release, err = client.LatestRelease(ctx, "owner", "repo"); err == nil {
+			tag = release.TagName
+		}
+	}
+
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(tag)
+}
+
+// The file is complete only when Download returns no error. Its content is still to be checked,
+// against a checksum or a signature, before it is used.
+func ExampleReadClient_Download() {
+	client, err := github.NewReadClient("my-tool/1.0", "")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	file, err := os.CreateTemp("", "asset-*")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+
+	n, err := client.Download(context.Background(),
+		"https://github.com/owner/repo/releases/download/v1.2.3/tool.tar.gz", file,
+		github.DownloadOptions{MaxBytes: 100 << 20})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(n)
 }

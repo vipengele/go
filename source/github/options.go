@@ -44,13 +44,14 @@ func WithAPIURL(apiURL string) Option { return rest.WithAPIURL(apiURL) }
 func WithWebURL(webURL string) Option { return rest.WithWebURL(webURL) }
 
 // WithHTTPClient sends the requests through a copy of client, which is never modified: its
-// Transport, Jar and Timeout apply, except that a web page is asked for without the Jar. Its
-// CheckRedirect is asked only about a redirect the client would follow itself, and can refuse it. A
-// nil client keeps the default.
+// Transport, Jar and Timeout apply, except that a web page is asked for and a file downloaded
+// without the Jar. Its CheckRedirect is asked only about a redirect the client would follow itself,
+// and can refuse it. A nil client keeps the default.
 func WithHTTPClient(client *http.Client) Option { return rest.WithHTTPClient(client) }
 
-// WithLogger sets the logger that receives one record for each call. A nil logger keeps the default
-// of httpclient, logging.Default().
+// WithLogger sets the logger that receives one record for each call, that of a web page included. A
+// download writes no record, to this logger or any other. A nil logger keeps the default of
+// httpclient, logging.Default().
 func WithLogger(logger *logging.Logger) Option { return rest.WithLogger(logger) }
 
 // WithClock sets the clock that times the waits, the timeout and RateLimitError.RetryAt. The
@@ -59,8 +60,9 @@ func WithLogger(logger *logging.Logger) Option { return rest.WithLogger(logger) 
 func WithClock(c clock.Clock) Option { return rest.WithClock(c) }
 
 // WithTimeout bounds each attempt of a call, the reading of the response body included, 30 seconds
-// by default. The waits between attempts are not part of it. The constructors refuse a d of zero or
-// less.
+// by default. The waits between attempts are not part of it. It bounds the request for a web page
+// too, and not a download, whose bound is DownloadOptions.Timeout. The constructors refuse a d of
+// zero or less.
 func WithTimeout(d time.Duration) Option { return rest.WithTimeout(d) }
 
 // WithRateLimitCeiling sets how long one call may wait, all its waits together, for a rate limit to

@@ -1,6 +1,7 @@
 # github
 
-`go.vipengele.org/github`: a client for GitHub's REST and GraphQL APIs, built on `httpclient`. ADR-0101 holds its
+`go.vipengele.org/github`: a client for GitHub's REST and GraphQL APIs, which also reads the latest release
+tag from a web redirect and downloads files, built on `httpclient`. ADR-0101 holds its
 rules (two client types, the wait a rate limit decides, what a write is sent again after) and
 ADR-0085 the token and ETag rules. Read `doc.go` first. It requires `commons`, `resilience` and
 `httpclient`, each required at a tag and developed through the root `go.work` (ADR-0053).
@@ -25,6 +26,12 @@ golangci-lint run
   time to a caller that may stop early.
 - `ListWrapped` fails when fewer items can be read than `total_count` says, as may happen where
   GitHub caps results (filtered workflow runs).
+- Releases are read from the API (`releases.go`). `LatestReleaseTag` reads a web page through
+  `rest.Client.Page`: no credential, cookie jar, followed redirect, cache or retry, and any answer but a
+  redirect to a release tag page is an `*UnexpectedRedirectError`.
+- `Download` sends through `rest.Client.Download`, a client of its own with no credential, cache or
+  cookie jar. It logs nothing and its errors name no query, fragment or userinfo of a URL, since the
+  signed URL GitHub redirects to holds a credential. A change to it keeps both.
 - A GraphQL query goes through `Query` or `QueryPages`, never a hand-written document, and no
   mutation is exported.
 - A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write.

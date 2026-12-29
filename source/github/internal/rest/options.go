@@ -65,17 +65,18 @@ func WithWebURL(webURL string) Option {
 }
 
 // WithHTTPClient sends the requests through a copy of client, which is never modified: its
-// Transport, Jar and Timeout apply, except that a web page is asked for without the Jar. Its
-// CheckRedirect is asked only about a redirect the client would follow itself, and can refuse it. A
-// nil client keeps the default.
+// Transport, Jar and Timeout apply, except that a web page is asked for and a file downloaded
+// without the Jar. Its CheckRedirect is asked only about a redirect the client would follow itself,
+// and can refuse it. A nil client keeps the default.
 func WithHTTPClient(client *http.Client) Option {
 	return func(o *options) {
 		o.httpClient = client
 	}
 }
 
-// WithLogger sets the logger that receives one record for each call. A nil logger keeps the default
-// of httpclient, logging.Default().
+// WithLogger sets the logger that receives one record for each call, that of a web page included. A
+// download writes no record, to this logger or any other. A nil logger keeps the default of
+// httpclient, logging.Default().
 func WithLogger(logger *logging.Logger) Option {
 	return func(o *options) {
 		o.logger = logger
@@ -94,7 +95,8 @@ func WithClock(c clock.Clock) Option {
 }
 
 // WithTimeout bounds each attempt of a call, the reading of the response body included, 30 seconds
-// by default. The waits between attempts are not part of it. New refuses a d of zero or less.
+// by default. The waits between attempts are not part of it. It bounds the request for a web page
+// too, and not a download, whose bound is DownloadOptions.Timeout. New refuses a d of zero or less.
 func WithTimeout(d time.Duration) Option {
 	return func(o *options) {
 		o.timeout = d
