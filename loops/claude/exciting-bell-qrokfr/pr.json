@@ -6,9 +6,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "The mechanism is real (source/github/internal/rest/download.go:58-62 and web.go:52-56 keep the Transport), but nothing reaches it. My own search found no go.mod or import of go.vipengele.org/github outside the module and its tests and examples. The Transports its tests pass (client_test.go:359, redirect_test.go:93, download_test.go:420, releases_web_test.go:268, 287 and 307) add no credential. No example or document shows a credential-adding one: options.go:52-53 rules it out, and credential.go:11-17 is the way to authenticate. .toleo.yaml:6-7 excludes the module from releases, so no released caller can upgrade into the leak.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -58,9 +59,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "Nothing in the tree hands the client a Transport that adds a credential, and no document shows or recommends one with this client. source/github/options.go:52-53 excludes it and source/github/credential.go:11-17 is the documented way to authenticate. The module has no importer outside itself and is excluded from releases at .toleo.yaml:6-7. The code would accept the scenario, but nobody ships or documents it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -467,9 +469,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "I re-checked every WithHTTPClient call in source/github. The clients passed carry a Jar, a TLS test Transport, or counting, recording or scripted Transports, and none adds a credential. The Authorization-adding helpers in releases_web_test.go:170-175 and internal/rest/client_test.go:120-125 are Filters of a Credential, not Transports. With no importer, no release (.toleo.yaml:6-7) and no documentation showing such use, nothing reaches the scenario.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -523,9 +526,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-error",
-      "commit": null,
+      "check_reason": "The harm is security, and the deferral's reason says only that update is untouched and out of the backlog item's scope. It gives nothing that makes waiting acceptable, which a security deferral needs. The leak is live: source/update/download.go:287-289 passes the *url.Error of the failed redirect hop to classifyError, which returns it unchanged at source/update/errors.go:475 or wraps it in a TimeoutError at errors.go:472, so the signed query reaches whatever prints or logs the update error. docs/THREAT_MODEL.md:83-85, a file this change edits, itself calls this a defect and not an accepted risk. To close: the error path from download.go:287-289 through errors.go:460-476, so that no error text or chain holds the redirected URL's query.",
+      "commit": "0e8e9efc1edead4d5d2fd8d7e6779175d5ca5dbd",
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": null,
       "evidence": [
         "source/update/download.go:287-290",
@@ -566,23 +570,24 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "preexisting",
-      "outcome": "deferred",
+      "outcome": "fixed",
       "pass": 2,
       "path": "docs/THREAT_MODEL.md",
       "reachable_by": "source/update/updatecmd/updatecmd.go:272",
       "reason": "The leak is in update's download, which this change does not touch and the backlog item puts outside its scope.",
       "risk": null,
       "severity": "AMBER",
-      "test": null,
+      "test": "TestDownloadErrorHoldsNoRedirectURL",
       "tracked": null
     },
     {
       "acceptance": null,
       "accepted_by": null,
       "category": "security:credential-leak",
+      "check_reason": "source/github/internal/rest/download.go:58-62 and web.go:52-56 do keep the Transport, but nothing supplies one that adds a credential. There is no importer outside the module, no such Transport in its tests or examples, and no documentation that shows one. source/github/options.go:52-53 excludes it, and the refusal at credential.go:29-31 does not point to a Transport as the alternative. The module is excluded from releases at .toleo.yaml:6-7.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -712,9 +717,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-loosened",
+      "check_reason": "Nothing reaches the scenario. The Download and LatestReleaseTag examples (source/github/example_test.go:176-236) pass no WithHTTPClient, no test Transport adds a credential, and no other module requires go.vipengele.org/github. .toleo.yaml:6-7 and README.md:28 show it has no version to get. Without such a Transport the download and page chains hold no credential Filter and drop the Jar (internal/rest/download.go:39-47 and 58-62, web.go:25-28 and 52-56). The dismissal does not rest on the threat model the change edits.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/download.go:39-47",
@@ -884,9 +890,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "The dismissal rests on reach, and my own search confirms it. No caller in the tree passes a credential-adding Transport to this client, and no document shows or recommends one. source/github/options.go:52-53 and download.go:22-23 exclude it, and the module is unreleased (.toleo.yaml:6-7). The scenario needs a caller the code would accept but nobody ships or documents.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -936,9 +943,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:credential-exposure",
+      "check_reason": "The Transport is kept at source/github/internal/rest/download.go:58-62 and web.go:52-56, but nothing in the code as it ships supplies one that signs requests. The refusal of a non-empty Token at credential.go:29-31 names no Transport as an alternative, and the documented one is a Credential whose Filter keeps to the API origin (credential.go:12-16). There is no importer, no release (.toleo.yaml:6-7) and no documentation showing the use.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/options.go:52-54",
@@ -989,9 +997,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Two independent unlikely conditions must meet on one chunk. First, a Read has to return bytes together with a non-EOF error, as when a file with no Content-Length crosses MaxBytes (source/httpclient/terminals.go:363-366, kept at source/github/internal/rest/download.go:202-206). Second, the caller's writer has to fail on those same bytes (download.go:149-156). A writer that fails on an earlier chunk ends io.Copy with body.err nil and is reported correctly, and a read error with no bytes causes no write. Neither condition is normal use and neither follows from the other. The harm is none: Download still returns an error and the byte count, so no incomplete file is reported as whole and only the diagnosis is wrong.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/download.go:149-156",
@@ -1068,13 +1077,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0e4b45a853b6156f4320468ebe238e3dfae94595",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-29T05:03:58Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -1155,6 +1158,29 @@
       "pass": 4,
       "recorded": "2026-12-29T05:03:52Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "0e8e9efc1edead4d5d2fd8d7e6779175d5ca5dbd"
+      ],
+      "fingerprints": [
+        "0b47797acb49",
+        "0bcc96cb51c7",
+        "396cfc0d3071",
+        "6eb6f90c97be",
+        "7f5d1cd2036c",
+        "7fd48eeb847c",
+        "952582904f7e",
+        "d825536daacb",
+        "dad3f74d351d"
+      ],
+      "head_after": "0e8e9efc1edead4d5d2fd8d7e6779175d5ca5dbd",
+      "head_before": "0e4b45a853b6156f4320468ebe238e3dfae94595",
+      "pass": 4,
+      "recorded": "2026-12-29T05:07:51Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
