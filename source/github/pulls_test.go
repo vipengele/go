@@ -118,7 +118,7 @@ func TestPullRequestFiles(t *testing.T) {
 }
 
 func TestPullRequestFilesPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"filename": "a.go"}]`)
+	c, _ := answering(t, `[{"filename": "a.go"}]`, linkToNext)
 
 	got, err := c.PullRequestFiles(t.Context(), "o", "r", 7, ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)
@@ -130,6 +130,10 @@ func TestPullRequestFilesAtGitHubsCapAreAnError(t *testing.T) {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 			size := max(0, min(100, count-(page-1)*100))
+			if page*100 < count {
+				w.Header().Set("Link", linkToNext)
+			}
+
 			_, _ = io.WriteString(w, "["+strings.TrimSuffix(strings.Repeat("{},", size), ",")+"]")
 		}))
 		t.Cleanup(s.Close)

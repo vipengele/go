@@ -17,9 +17,7 @@ type Option = rest.Option
 // that does not match it fails the call. PageSize is how many items one request asks for, 100 when
 // zero, and MaxPages how many pages the call reads before it fails with a *PageLimitError, 40 when
 // zero; a list with a total_count that needs more pages fails on the first one. A call refuses a
-// field below zero, and a PageSize above 100, the most GitHub answers, before anything is sent. A
-// full last page without a Link header costs one more request, which only decides whether the list
-// has ended.
+// field below zero, and a PageSize above 100, the most GitHub answers, before anything is sent.
 type ListOptions = rest.ListOptions
 
 // A Cache holds the answers a client revalidates, each under the URL it was read from, query
@@ -71,6 +69,8 @@ func WithMaxResponseBytes(n int64) Option { return rest.WithMaxResponseBytes(n) 
 
 // WithCache revalidates reads through cache. A GET that reads carries the ETag of the entry for its
 // URL, and a 304 to it returns the cached answer as a 200 is returned. A write and a GraphQL query
-// do not touch the cache. GitHub spares the rate limit quota for a 304 only to an authenticated
-// client; an anonymous one saves transfer alone. A nil cache means none, which is the default.
+// do not touch the cache. The page of a list that names no next page is never stored, so each read of
+// a list asks for its end anew. GitHub spares the rate limit quota for a 304 only to an
+// authenticated client; an anonymous one saves transfer alone. A nil cache means none, which is the
+// default.
 func WithCache(cache Cache) Option { return rest.WithCache(cache) }

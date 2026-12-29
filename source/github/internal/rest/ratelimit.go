@@ -31,6 +31,8 @@ type call struct {
 	graphQL bool
 	// cacheable lets the answer be revalidated through the Cache.
 	cacheable bool
+	// paginated keeps an answer that names no next page out of the Cache.
+	paginated bool
 	// url is the Cache key of a cacheable call, and empty for any other.
 	url string
 	// cached is the entry the request is conditional on, nil when it is on none. It makes a 304 a

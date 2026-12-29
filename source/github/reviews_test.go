@@ -33,7 +33,7 @@ func TestReviews(t *testing.T) {
 }
 
 func TestReviewsPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"id": 80}]`)
+	c, _ := answering(t, `[{"id": 80}]`, linkToNext)
 
 	got, err := c.Reviews(t.Context(), "o", "r", 7, ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)
@@ -72,7 +72,7 @@ func TestReviewComments(t *testing.T) {
 }
 
 func TestReviewCommentsPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"id": 10}]`)
+	c, _ := answering(t, `[{"id": 10}]`, linkToNext)
 
 	got, err := c.ReviewComments(t.Context(), "o", "r", 7, ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)

@@ -135,7 +135,7 @@ func TestListsOfIssues(t *testing.T) {
 
 			wantRequest(t, requests, tc.request+"100")
 
-			c, _ = answering(t, "["+issueAnswer+"]")
+			c, _ = answering(t, "["+issueAnswer+"]", linkToNext)
 			got, err = tc.list(c, ListOptions{PageSize: 1, MaxPages: 1})
 			wantPageLimit(t, len(got), err)
 		})
@@ -191,7 +191,7 @@ func TestIssueComments(t *testing.T) {
 }
 
 func TestIssueCommentsPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, "["+commentAnswer+"]")
+	c, _ := answering(t, "["+commentAnswer+"]", linkToNext)
 
 	got, err := c.IssueComments(t.Context(), "o", "r", 7, ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)
@@ -249,7 +249,7 @@ func TestIssueEvents(t *testing.T) {
 }
 
 func TestIssueEventsPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"id": 1}]`)
+	c, _ := answering(t, `[{"id": 1}]`, linkToNext)
 
 	got, err := c.IssueEvents(t.Context(), "o", "r", 7, ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)

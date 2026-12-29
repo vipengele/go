@@ -25,7 +25,7 @@ func TestLabels(t *testing.T) {
 }
 
 func TestLabelsPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"name": "bug"}]`)
+	c, _ := answering(t, `[{"name": "bug"}]`, linkToNext)
 
 	got, err := c.Labels(t.Context(), "o", "r", ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)

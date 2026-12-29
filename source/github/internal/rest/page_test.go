@@ -27,7 +27,7 @@ func TestList(t *testing.T) {
 	}{
 		"an empty first page":           {ListOptions{2, 0}, []http.HandlerFunc{answer(200, `[]`)}, []int{}, 1, nil},
 		"a short page":                  {ListOptions{2, 0}, []http.HandlerFunc{answer(200, `[1]`)}, []int{1}, 1, nil},
-		"a full page without a Link":    {ListOptions{2, 0}, []http.HandlerFunc{full, answer(200, `[3]`)}, []int{1, 2, 3}, 2, nil},
+		"a full page without a Link":    {ListOptions{2, 0}, []http.HandlerFunc{full}, []int{1, 2}, 1, nil},
 		"a full page with a next link":  {ListOptions{2, 0}, []http.HandlerFunc{more, answer(200, `[3]`)}, []int{1, 2, 3}, 2, nil},
 		"a short page with a next link": {ListOptions{3, 0}, []http.HandlerFunc{more, answer(200, `[3]`)}, []int{1, 2, 3}, 2, nil},
 		"a full page with a Link and no next": {
@@ -51,17 +51,17 @@ func TestList(t *testing.T) {
 			2,
 			&PageLimitError{Path: "/x", PageSize: 2, MaxPages: 2},
 		},
-		"a full page without a Link at the page limit": {
+		"exactly the page limit without a Link": {
 			ListOptions{2, 2},
-			[]http.HandlerFunc{full},
+			[]http.HandlerFunc{more, answer(200, `[3,4]`)},
+			[]int{1, 2, 3, 4},
+			2,
 			nil,
-			3,
-			&PageLimitError{Path: "/x", PageSize: 2, MaxPages: 2},
 		},
-		"a full page without a Link that ends the list at the page limit": {
-			ListOptions{2, 2},
-			[]http.HandlerFunc{full, full, answer(200, `[]`)},
-			[]int{1, 2, 1, 2},
+		"an empty page with a next link": {
+			ListOptions{2, 0},
+			[]http.HandlerFunc{more, answer(200, `[]`, "Link", next), answer(200, `[3]`)},
+			[]int{1, 2, 3},
 			3,
 			nil,
 		},
@@ -85,26 +85,6 @@ func TestList(t *testing.T) {
 
 			if got := len(s.received()); got != tt.requests {
 				t.Errorf("server got %d requests, want %d", got, tt.requests)
-			}
-		})
-	}
-}
-
-func TestListFailsWithTheErrorOfThePagePastTheLimit(t *testing.T) {
-	for name, past := range map[string]struct {
-		answer http.HandlerFunc
-		err    string
-	}{
-		"a refused page": {answer(404, ""), "github: GET /x: status 404: Not Found"},
-		"a null page":    {answer(200, `null`), "github: list /x: the answer is null"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newServer(t, answer(200, `[1,2]`), past.answer)
-
-			items, err := List[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"},
-				ListOptions{PageSize: 2, MaxPages: 1})
-			if items != nil || err == nil || err.Error() != past.err {
-				t.Errorf("items = %v, err = %v, want %q", items, err, past.err)
 			}
 		})
 	}
@@ -152,7 +132,7 @@ func TestListRefusesOptions(t *testing.T) {
 }
 
 func TestListFailsWhole(t *testing.T) {
-	first := answer(200, `[1,2]`)
+	first := answer(200, `[1,2]`, "Link", `<u>; rel="next"`)
 
 	for name, second := range map[string]http.HandlerFunc{
 		"a refused page": answer(404, ""),
@@ -173,7 +153,7 @@ func TestListFailsWhole(t *testing.T) {
 
 func TestListWrapped(t *testing.T) {
 	page := func(body string) http.HandlerFunc { return answer(200, body) }
-	first := page(`{"total_count":3,"runs":[1,2]}`)
+	first := answer(200, `{"total_count":3,"runs":[1,2]}`, "Link", `<u>; rel="next"`)
 
 	tests := map[string]struct {
 		answers []http.HandlerFunc
@@ -189,7 +169,7 @@ func TestListWrapped(t *testing.T) {
 			&IncompleteListError{Path: "/x", Want: 3, Got: 4},
 		},
 		"more items than the total": {
-			[]http.HandlerFunc{first, page(`{"total_count":3,"runs":[3,4]}`), page(`{"total_count":3,"runs":[]}`)},
+			[]http.HandlerFunc{first, page(`{"total_count":3,"runs":[3,4]}`)},
 			nil,
 			&IncompleteListError{Path: "/x", Want: 3, Got: 4},
 		},
@@ -275,23 +255,6 @@ func TestListWrappedWithNoFieldReturnsNoString(t *testing.T) {
 	}
 }
 
-func TestListWrappedEndsOnAFullPageAtThePageLimit(t *testing.T) {
-	s := newServer(t,
-		answer(200, `{"total_count":4,"runs":[1,2]}`),
-		answer(200, `{"total_count":4,"runs":[3,4]}`),
-		answer(200, `{"total_count":4,"runs":[]}`))
-
-	items, err := ListWrapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x"}, "runs",
-		ListOptions{PageSize: 2, MaxPages: 2})
-	if err != nil || !slices.Equal(items, []int{1, 2, 3, 4}) {
-		t.Errorf("items = %v, err = %v", items, err)
-	}
-
-	if got := len(s.received()); got != 3 {
-		t.Errorf("server got %d requests, want 3", got)
-	}
-}
-
 func TestListWrappedTotalPastPageLimit(t *testing.T) {
 	const next = `<u>; rel="next"`
 
@@ -325,7 +288,7 @@ func TestListWrappedTotalPastPageLimit(t *testing.T) {
 }
 
 func TestListCappedStopsAtItsLimit(t *testing.T) {
-	s := newServer(t, answer(200, `[1,2]`))
+	s := newServer(t, answer(200, `[1,2]`, "Link", `<u>; rel="next"`))
 
 	// The limit of the Cap is reached on the page that is also the last one MaxPages allows.
 	items, err := ListCapped[int](t.Context(), newClient(t, s.URL), Request{Method: "GET", Path: "/x?a=1"}, 4,

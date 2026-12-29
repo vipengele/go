@@ -40,7 +40,7 @@ func TestCommitStatuses(t *testing.T) {
 }
 
 func TestCommitStatusesPastThePageLimitAreAnError(t *testing.T) {
-	c, _ := answering(t, `[{"context": "ci"}]`)
+	c, _ := answering(t, `[{"context": "ci"}]`, linkToNext)
 
 	got, err := c.CommitStatuses(t.Context(), "o", "r", "abc", ListOptions{PageSize: 1, MaxPages: 1})
 	wantPageLimit(t, len(got), err)
@@ -81,6 +81,7 @@ func TestCombinedStatusWithAStateThatChangesBetweenPagesIsAnError(t *testing.T) 
 			state = "success"
 		}
 
+		w.Header().Set("Link", linkToNext)
 		_, _ = io.WriteString(w, `{"state": "`+state+`", "total_count": 2, "statuses": [{"context": "ci"}]}`)
 	}))
 	t.Cleanup(s.Close)

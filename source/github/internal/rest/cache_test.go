@@ -240,33 +240,50 @@ func TestCacheSharesNoBody(t *testing.T) {
 	}
 }
 
-// A cached page that ends the list is full and names no next page, so a 304 to it says nothing of
-// what has been added after it.
-func TestCachedListIsReadPastAFullLastPage(t *testing.T) {
+func TestCachedListReturnsWhatWasAddedAfterItsLastPage(t *testing.T) {
+	const next = `<u>; rel="next"`
+
 	for name, test := range map[string]struct {
-		third string
-		want  []int
+		last   string
+		second []http.HandlerFunc
+		want   []int
 	}{
-		"unchanged": {`[]`, []int{1, 2, 3, 4}},
-		"grown":     {`[5]`, []int{1, 2, 3, 4, 5}},
+		"a short last page that grew": {
+			`[3]`,
+			[]http.HandlerFunc{answer(200, `[3,4]`, "ETag", `"c"`)},
+			[]int{1, 2, 3, 4},
+		},
+		"a full last page followed by another": {
+			`[3,4]`,
+			[]http.HandlerFunc{answer(200, `[3,4]`, "ETag", `"b"`, "Link", next), answer(200, `[5]`, "ETag", `"c"`)},
+			[]int{1, 2, 3, 4, 5},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newServer(t,
-				answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
-				answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`),
+			answers := []http.HandlerFunc{
+				answer(200, `[1,2]`, "ETag", `"a"`, "Link", next),
+				answer(200, test.last, "ETag", `"b"`),
 				answer(304, ""),
-				answer(304, ""),
-				answer(200, test.third))
+			}
+			s := newServer(t, append(answers, test.second...)...)
 			c := newClient(t, s.URL, WithCache(newMapCache()))
 
-			for _, want := range [][]int{{1, 2, 3, 4}, test.want} {
-				got, err := List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"}, ListOptions{PageSize: 2})
-				if err != nil || !slices.Equal(got, want) {
-					t.Fatalf("list = %v, %v, want %v", got, err, want)
+			var got []int
+			for range 2 {
+				var err error
+
+				got, err = List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"}, ListOptions{PageSize: 2})
+				if err != nil {
+					t.Fatal(err)
 				}
 			}
 
-			if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, `"b"`, ""}) {
+			if !slices.Equal(got, test.want) {
+				t.Errorf("list = %v, want %v", got, test.want)
+			}
+
+			// The second read is conditional on the first page only.
+			if got := conditions(s)[:4]; !slices.Equal(got, []string{"", "", `"a"`, ""}) {
 				t.Errorf("If-None-Match = %q", got)
 			}
 		})
@@ -274,13 +291,14 @@ func TestCachedListIsReadPastAFullLastPage(t *testing.T) {
 }
 
 func TestCachedListThatFillsThePageLimitIsReadAgain(t *testing.T) {
+	last := answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`)
 	s := newServer(t,
 		answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
-		answer(200, `[3,4]`, "ETag", `"b"`, "Link", `<u>; rel="prev"`),
+		last,
 		answer(304, ""),
-		answer(304, ""),
-		answer(200, `[]`))
-	c := newClient(t, s.URL, WithCache(newMapCache()))
+		last)
+	cache := newMapCache()
+	c := newClient(t, s.URL, WithCache(cache))
 
 	for range 2 {
 		got, err := List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"},
@@ -290,7 +308,11 @@ func TestCachedListThatFillsThePageLimitIsReadAgain(t *testing.T) {
 		}
 	}
 
-	if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, `"b"`, ""}) {
+	if got := conditions(s); !slices.Equal(got, []string{"", "", `"a"`, ""}) {
 		t.Errorf("If-None-Match = %q", got)
+	}
+
+	if cache.puts != 1 {
+		t.Errorf("puts = %d, want the first page alone", cache.puts)
 	}
 }

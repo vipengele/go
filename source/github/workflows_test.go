@@ -95,6 +95,10 @@ func TestWorkflowRunsAtGitHubsCapAreAnError(t *testing.T) {
 
 				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 				size := max(0, min(100, served-(page-1)*100))
+				if page*100 < served {
+					w.Header().Set("Link", linkToNext)
+				}
+
 				items := strings.TrimSuffix(strings.Repeat("{},", size), ",")
 				_, _ = fmt.Fprintf(w, `{"total_count": %d, "workflow_runs": [%s]}`, tc.matching, items)
 			}))

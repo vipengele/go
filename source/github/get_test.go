@@ -13,9 +13,13 @@ import (
 	"go.vipengele.org/commons/logging"
 )
 
-// answering returns a client of a server that gives every request body, and a function that returns
-// the requests the server got, each as its method and its escaped path with the query.
-func answering(t *testing.T, body string) (*ReadClient, func() []string) {
+// linkToNext is a Link header that announces a further page.
+const linkToNext = `<u>; rel="next"`
+
+// answering returns a client of a server that gives every request body, with links as its Link
+// header, and a function that returns the requests the server got, each as its method and its escaped
+// path with the query.
+func answering(t *testing.T, body string, links ...string) (*ReadClient, func() []string) {
 	t.Helper()
 
 	var (
@@ -28,6 +32,10 @@ func answering(t *testing.T, body string) (*ReadClient, func() []string) {
 		defer mu.Unlock()
 
 		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		for _, link := range links {
+			w.Header().Add("Link", link)
+		}
+
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(s.Close)
