@@ -74,6 +74,19 @@
   "open": null,
   "origin_base": "c42019cd55093e14bf991c21f358665eb9aedd95",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "1801b36e21d2",
+      "id": "5wuhvzrewryg",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 1
+    }
+  ],
   "steps": [
     {
       "commits": [
