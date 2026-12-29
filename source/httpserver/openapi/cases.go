@@ -180,9 +180,9 @@ func (l *caseLoader) parameters(checker *checker, c *mockCase, in string, named 
 		case in == "path" && len(n.items) == 1 && n.items[0] == "":
 			fail("is empty, which no request holds")
 		default:
-			value, messages := p.read(n.items)
-			for _, message := range messages {
-				fail(message)
+			value, refusal := p.read(n.items)
+			if refusal != "" {
+				fail(refusal)
 			}
 			values[n.name] = value
 		}

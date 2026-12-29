@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,7 +139,7 @@ func TestUniqueItems(t *testing.T) {
 		{"strings", `["\u0061","a"]`, []string{"body " + refused}},
 		{"empty", `[[[]],[[]]]`, []string{"body " + refused}},
 		{"member orders", `[{"a":1,"b":[2,{}]},{"b":[2.0,{}],"a":1e0}]`, []string{"body " + refused}},
-		{"nested", `[[1,1],{"a":[[2],[20e-1]]}]`, []string{"body /0" + refused, "body /1/a" + refused}},
+		{"nested", `[[1,1],{"a":[[2],[20e-1]]}]`, []string{"body /0" + refused}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -307,5 +308,95 @@ func TestAllowedValuesAreNotComparedOneByOne(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("4 million pairs took %v", took)
+	}
+}
+
+// recordingPattern is a pattern that records what it is asked to match, and matches what does not hold an x.
+type recordingPattern struct{ texts *[]string }
+
+func (recordingPattern) String() string { return "recording" }
+func (p recordingPattern) MatchString(text string) bool {
+	*p.texts = append(*p.texts, text)
+	return !strings.Contains(text, "x")
+}
+
+// What is refused by a keyword without subschemas costs none of the time their patterns take, and nothing is
+// judged after the first thing found wrong.
+func TestNothingIsJudgedPastTheFirstFailure(t *testing.T) {
+	const p = `{"pattern":"p"}`
+	tests := []struct {
+		name, schema, body string
+		want               string   // the failure
+		matched            []string // what a pattern is asked to match, each once
+	}{
+		{"pattern beside the bound", `{"maxLength":2,"pattern":"p"}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"$ref", `{"maxLength":2,"$ref":"#/components/schemas/P"}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"allOf", `{"maxLength":2,"allOf":[` + p + `]}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"anyOf", `{"maxLength":2,"anyOf":[` + p + `]}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"oneOf", `{"maxLength":2,"oneOf":[` + p + `]}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"not", `{"maxLength":2,"not":` + p + `}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"if", `{"maxLength":2,"if":` + p + `}`, `"abc"`, "body  must have at most 2 characters", nil},
+		{"a type", `{"type":"integer","allOf":[` + p + `]}`, `"abc"`, "body  must be integer", nil},
+		{"an enum", `{"enum":["a"],"allOf":[` + p + `]}`, `"abc"`, "body  must be one of the allowed values", nil},
+		{"a format", `{"format":"uuid","allOf":[` + p + `]}`, `"abc"`, "body  must be a valid uuid", nil},
+		{"too many items", `{"maxItems":1,"items":` + p + `,"contains":` + p + `}`, `["a","b"]`, "body  must have at most 1 items", nil},
+		{"duplicates", `{"uniqueItems":true,"items":` + p + `}`, `["a","a"]`, "body  must not have duplicate items", nil},
+		{"a missing member", `{"required":["r"],"properties":{"a":` + p + `}}`, `{"a":"a"}`, `body  is missing the property "r"`, nil},
+		{"items", `{"items":` + p + `}`, `["a","x","b"]`, "body /1 does not match the required pattern", []string{"a", "x"}},
+		{"members", `{"additionalProperties":` + p + `}`, `{"a":"a","b":"x","c":"c"}`, "body /b does not match the required pattern", []string{"a", "x"}},
+		{"unevaluated items", `{"prefixItems":[true],"unevaluatedItems":` + p + `}`, `["a","x","x","x","x"]`, "body /1 does not match the required pattern", []string{"x"}},
+		{"unevaluated items after another failure", `{"anyOf":[false],"unevaluatedItems":` + p + `}`, `["a"]`, "body  must match an allowed schema", nil},
+		{"the next of allOf", `{"allOf":[{"minLength":9},` + p + `]}`, `"abc"`, "body  must have at least 9 characters", nil},
+		{"a name ahead of the patterns for names", `{"propertyNames":{"maxLength":2},"patternProperties":{"p":true}}`, `{"a":1,"abc":1,"b":1}`,
+			"body  has an invalid property name", []string{"a"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := checkerOf(t, documentOfBody("application/json", test.schema, `"P":`+p))
+			var texts []string
+			var record func(*jsonschema.Schema)
+			record = func(s *jsonschema.Schema) {
+				if s == nil {
+					return
+				}
+				if s.Pattern != nil {
+					s.Pattern = recordingPattern{&texts}
+				}
+				for _, judge := range s.PatternProperties {
+					s.PatternProperties = map[jsonschema.Regexp]*jsonschema.Schema{recordingPattern{&texts}: judge}
+				}
+				for _, below := range append(slices.Concat(s.AllOf, s.AnyOf, s.OneOf), s.Ref, s.Not, s.If, s.Items2020, s.Contains, s.UnevaluatedItems) {
+					record(below)
+				}
+				if additional, ok := s.AdditionalProperties.(*jsonschema.Schema); ok {
+					record(additional)
+				}
+				for _, property := range s.Properties {
+					record(property)
+				}
+			}
+			record(c.body.content["application/json"])
+
+			wantFields(t, post(c, test.body), test.want)
+
+			// Once for the verdict, and twice to find where the failure is and what it is.
+			if len(texts) > 3*len(test.matched) {
+				t.Errorf("matched %q, want each of %q at most three times", texts, test.matched)
+			}
+			slices.Sort(texts)
+			if got := slices.Compact(texts); !slices.Equal(got, test.matched) {
+				t.Errorf("matched %q, want %q", got, test.matched)
+			}
+		})
+	}
+}
+
+// The first of the parts left unevaluated is the same every time, though the library gives them in no order.
+func TestUnevaluatedPartsAreListedInOrder(t *testing.T) {
+	refused := strings.TrimSuffix(strings.Repeat(`"s",`, 30), ",")
+	c := checkerOf(t, postSchema(`{"properties":{"l":{"prefixItems":[true,true],"unevaluatedItems":{"type":"integer"}}},"unevaluatedProperties":{"type":"object"}}`))
+	for range 20 {
+		wantFields(t, post(c, `{"l":[0,0,0,`+refused+`]}`), "body /l/3 must be integer")
+		wantFields(t, post(c, `{"z":0,"b":0,"a":{},"l":[]}`), "body /b must be object")
 	}
 }

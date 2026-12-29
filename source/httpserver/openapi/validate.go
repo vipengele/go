@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"math/big"
 	"mime"
 	"net/http"
 	"net/url"
@@ -119,7 +120,10 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 		if c.body.ruled[key] {
 			return nil, nil, present, unsupported
 		}
-		return nil, nil, present, nil
+		return nil, nil, present, c.checkEncoding(r.Header)
+	}
+	if err := c.checkEncoding(r.Header); err != nil {
+		return nil, nil, present, err
 	}
 	data, err = io.ReadAll(r.Body)
 	if err != nil {
@@ -127,6 +131,21 @@ func (c *checker) readBody(r *http.Request) (schema *jsonschema.Schema, data []b
 	}
 	r.Body = io.NopCloser(bytes.NewReader(data))
 	return c.body.content[key], data, present, nil
+}
+
+// checkEncoding refuses a body with a Content-Encoding, unless the operation declares that header. Nothing here
+// decodes a body, so a handler that does not ask for the encoding would take encoded bytes for plain ones.
+func (c *checker) checkEncoding(header http.Header) error {
+	declared := func(p *parameter) bool { return p.in == "header" && strings.EqualFold(p.name, "Content-Encoding") }
+	encodings := header.Values("Content-Encoding")
+	if len(encodings) == 0 || strings.EqualFold(strings.TrimSpace(strings.Join(encodings, ",")), "identity") ||
+		slices.ContainsFunc(c.params, declared) {
+		return nil
+	}
+	return &httpserver.Rejection{
+		Status: http.StatusUnsupportedMediaType, Code: httpserver.CodeUnsupportedMediaType,
+		Message: "Content-Encoding is not accepted",
+	}
 }
 
 func readRejection(err error) *httpserver.Rejection {
@@ -237,9 +256,9 @@ func (c *checker) readParams(r *http.Request, pathParams map[string]string, resu
 				fail("is required")
 			}
 		default:
-			value, messages := p.read(items)
-			for _, message := range messages {
-				fail(message)
+			value, refusal := p.read(items)
+			if refusal != "" {
+				fail(refusal)
 			}
 			values[p.name] = value
 		}
@@ -297,7 +316,7 @@ const (
 )
 
 // maxDepth is the most levels of arrays and objects a request body nests. The library judges a member by
-// calling itself, so with a recursive schema each level takes stack: 7 KB, and nearly 2 KB more for each
+// calling itself, so with a recursive schema each level takes stack: up to 16 KB, and about 2 KB more for each
 // $ref, allOf, anyOf or oneOf on the way to the member. At the 10,000 levels encoding/json takes, a body
 // of 60 KB would hold 128 MB or more, and a schema of 30 such steps would overflow the stack, which ends
 // the process.
@@ -306,7 +325,7 @@ const maxDepth = 100
 // maxResponseDepth is the most levels of arrays and objects a JSON response with a schema nests. It is
 // higher than maxDepth: a service returns the bodies it accepted inside envelopes, and data that grows by
 // one level with each request must not turn into a lasting 500 after a hundred. By the figures of maxDepth
-// it takes about 10 MB of stack with a simple schema and under 70 MB with 30 steps a level, well within
+// it takes up to 16 MB of stack with a simple schema and under 70 MB with 30 steps a level, well within
 // the 1 GB a goroutine may take.
 const maxResponseDepth = 1000
 
@@ -336,49 +355,74 @@ func deeper(value any, levels int) bool {
 	return false
 }
 
-// checkBody returns the first maxErrors things wrong with a decoded request body, ordered by the
-// tokens of their paths and then by message. A body nested deeper than maxDepth has that one error and
-// is not validated.
+// checkBody returns the first thing found wrong with a decoded request body, if any. A body nested deeper than
+// maxDepth, or that holds a number out of range, is not judged by schema. It rounds the numbers of document.
 func checkBody(schema *jsonschema.Schema, document any) []httpserver.FieldError {
 	if deeper(document, maxDepth) {
 		return []httpserver.FieldError{{In: "body", Message: "is nested too deeply"}}
 	}
-	type listed struct {
-		tokens []string // of the path
-		failure
+	if location, found := hugeNumber(document); found {
+		slices.Reverse(location)
+		return []httpserver.FieldError{{In: "body", Path: pointerOf(location), Message: outOfRange}}
 	}
-	order := func(a, b listed) int {
-		return cmp.Or(slices.Compare(a.tokens, b.tokens), cmp.Compare(a.message, b.message), cmp.Compare(a.missing, b.missing))
+	judges := judgesOf(schema)
+	location, f, refused := judges.refusal(schema, document)
+	if !refused {
+		// The handler can take any number as a float64: 1e-400 is above 0 and arrives as 0.
+		rounded, changed := roundNumbers(document)
+		if !changed {
+			return nil
+		}
+		if location, f, refused = judges.refusal(schema, rounded); !refused {
+			return nil
+		}
 	}
-	// One value has a failure for each name it lacks or may not have, all at the whole of its path. So only
-	// the first maxErrors are held at any time, with a copy of their tokens.
-	var first []listed // in order, without duplicates
-	var path []string  // reused for each failure of a property
-	check(schema, document, func(location []string, failures iter.Seq[failure]) {
-		at := within(location)
-		if len(first) == maxErrors && slices.Compare(at, first[maxErrors-1].tokens) > 0 {
-			return
-		}
-		for f := range failures {
-			next := listed{at, f}
-			if f.property != nil {
-				path = append(append(path[:0], location...), *f.property)
-				next.tokens = within(path)
-			}
-			i, found := slices.BinarySearchFunc(first, next, order)
-			if found || i == maxErrors {
-				continue
-			}
-			next.tokens = slices.Clone(next.tokens)
-			first = slices.Insert(first[:min(len(first), maxErrors-1)], i, next)
-		}
-	})
+	return []httpserver.FieldError{{In: "body", Path: pointerOf(location), Message: f.text()}}
+}
 
-	var invalid []httpserver.FieldError
-	for _, l := range first {
-		invalid = append(invalid, httpserver.FieldError{In: "body", Path: pointerOf(l.tokens), Message: l.text()})
+const outOfRange = "is out of range"
+
+// roundNumbers replaces, in place, each number within value that a float64 rounds by the one it holds, and
+// reports whether there is any.
+func roundNumbers(value any) (rounded any, changed bool) {
+	switch value := value.(type) {
+	case map[string]any:
+		for name, member := range value {
+			if next, found := roundNumbers(member); found {
+				value[name], changed = next, true
+			}
+		}
+	case []any:
+		for i, element := range value {
+			if next, found := roundNumbers(element); found {
+				value[i], changed = next, true
+			}
+		}
+	case json.Number:
+		return roundNumber(value)
 	}
-	return invalid
+	return value, changed
+}
+
+// roundNumber returns the number a float64 holds in place of number, as its shortest decimal, and reports
+// whether it is another one. It is not when number is that decimal or the exact value of the float64, nor when
+// number is too large for one: no handler gets that rounded, as decoding it into a float64 fails.
+func roundNumber(number json.Number) (rounded json.Number, changed bool) {
+	float, err := strconv.ParseFloat(number.String(), 64)
+	if err != nil {
+		return number, false
+	}
+	shortest := strconv.FormatFloat(float, 'g', -1, 64)
+	if shortest == number.String() || plainNumber(shortest) == plainNumber(number.String()) {
+		return number, false
+	}
+	if _, huge := hugeNumber(number); !huge {
+		exact, _ := new(big.Rat).SetString(number.String()) // never fails on a JSON number
+		if exact.Cmp(new(big.Rat).SetFloat64(float)) == 0 {
+			return number, false
+		}
+	}
+	return json.Number(shortest), true
 }
 
 // maxNumberLength is the most characters a number in a body is written with.
@@ -466,7 +510,7 @@ func check(schema *jsonschema.Schema, value any, visit visitor) {
 	// or panics.
 	if location, found := hugeNumber(value); found {
 		slices.Reverse(location)
-		visit(location, slices.Values([]failure{{keyword: "number", message: "is out of range"}}))
+		visit(location, slices.Values([]failure{{keyword: "number", message: outOfRange}}))
 		return
 	}
 	pool := judgesOf(schema)

@@ -36,7 +36,7 @@
         },
         "/unique": {
           "post": {
-            "requestBody": {"content": {"application/json": {"schema": {"type": "array", "uniqueItems": true}}}},
+            "requestBody": {"content": {"application/json": {"schema": {"type": "array", "maxItems": 100, "uniqueItems": true}}}},
             "responses": {"204": {"description": "none"}}
           }
         }
@@ -57,7 +57,7 @@
                     "additionalProperties": false,
                     "required": ["name"],
                     "properties": {
-                      "name": {"type": "string"},
+                      "name": {"type": "string", "maxLength": 100},
                       "owner": {
                         "type": "object",
                         "required": ["id"],
@@ -92,6 +92,13 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/encoded": {
+          "post": {
+            "parameters": [{"name": "Content-Encoding", "in": "header", "schema": {"type": "string", "maxLength": 20}}],
+            "requestBody": {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/bare": {"post": {"responses": {"204": {"description": "none"}}}}
       }
     },
@@ -103,6 +110,34 @@
           "post": {
             "requestBody": {
               "content": {"application/json": {"schema": {"type": "object"}, "example": {"$dynamicRef": "#node"}}}
+            },
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "numbers": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/numbers": {
+          "post": {
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "above": {"type": "number", "exclusiveMinimum": 0},
+                      "below": {"type": "number", "exclusiveMaximum": 1},
+                      "step": {"type": "number", "multipleOf": 3},
+                      "large": {"type": "number", "multipleOf": 1024},
+                      "not": {"type": "number", "not": {"const": 1}},
+                      "unique": {"type": "array", "maxItems": 100, "uniqueItems": true}
+                    }
+                  }
+                }
+              }
             },
             "responses": {"204": {"description": "none"}}
           }
@@ -150,6 +185,42 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "POST", "target": "/pets", "body": "{\"name\": \"Rex\"}"},
       "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body with a content encoding is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json", "Content-Encoding": "gzip"},
+        "body": "{\"name\": \"Rex\"}"
+      },
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body with the content encoding identity is served",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json", "Content-Encoding": "Identity"},
+        "body": "{\"name\": \"Rex\"}"
+      },
+      "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    },
+    {
+      "name": "a body with a content encoding is served where the operation declares the header",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/encoded",
+        "headers": {"Content-Type": "image/png", "Content-Encoding": "gzip"},
+        "body": "x"
+      },
+      "expect": {"status": 204, "operation": "POST /encoded", "catchAll": true}
     },
     {
       "name": "a body on an operation that declares none is refused",
@@ -326,7 +397,7 @@
       "expect": {"status": 204, "operation": "POST /any", "catchAll": true}
     },
     {
-      "name": "a wrong value that two branches of allOf lead to at every level is listed",
+      "name": "a wrong value that two branches of allOf lead to at every level is reported",
       "documents": ["branches"],
       "catchAll": {"respond": {"status": 204}},
       "request": {
@@ -374,23 +445,31 @@
       "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": ""}]}
     },
     {
-      "name": "a slash and a tilde are escaped in a pointer",
+      "name": "a slash is escaped in a pointer",
       "documents": ["bodies"],
       "catchAll": {"respond": {"status": 204}},
       "request": {
         "method": "POST",
         "target": "/pets",
         "headers": {"Content-Type": "application/json"},
-        "body": "{\"name\": \"Rex\", \"a/b\": \"x\", \"c~d\": \"x\"}"
+        "body": "{\"name\": \"Rex\", \"a/b\": \"x\"}"
       },
-      "expect": {
-        "status": 400,
-        "code": "bad_request",
-        "errors": [{"in": "body", "path": "/a~1b"}, {"in": "body", "path": "/c~0d"}]
-      }
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/a~1b"}]}
     },
     {
-      "name": "several failures of a body are listed at once",
+      "name": "a tilde is escaped in a pointer",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"name\": \"Rex\", \"c~d\": \"x\"}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/c~0d"}]}
+    },
+    {
+      "name": "only the first failure of a body is listed",
       "documents": ["bodies"],
       "catchAll": {"respond": {"status": 204}},
       "request": {
@@ -399,11 +478,7 @@
         "headers": {"Content-Type": "application/json"},
         "body": "{\"owner\": {\"id\": \"one\"}, \"nick\": \"n\"}"
       },
-      "expect": {
-        "status": 400,
-        "code": "bad_request",
-        "errors": [{"in": "body", "path": ""}, {"in": "body", "path": "/nick"}, {"in": "body", "path": "/owner/id"}]
-      }
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": ""}]}
     },
     {
       "name": "$dynamicRef inside an example is a literal value",
@@ -411,6 +486,102 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "POST", "target": "/pets", "headers": {"Content-Type": "application/json"}, "body": "{}"},
       "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    },
+    {
+      "name": "a number that rounds to its exclusive minimum is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"above\": 1e-400}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/above"}]}
+    },
+    {
+      "name": "a number that rounds to its exclusive maximum is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"below\": 0.99999999999999999999}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/below"}]}
+    },
+    {
+      "name": "a number that is a multiple only as rounded is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"step\": 3.00000000000000000001}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/step"}]}
+    },
+    {
+      "name": "a number that is a multiple only as written is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"step\": 9007199254740993.0}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/step"}]}
+    },
+    {
+      "name": "a number that rounds to one the schema excludes is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"not\": 1.00000000000000000001}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/not"}]}
+    },
+    {
+      "name": "numbers that round to the same one are duplicates",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"unique\": [0.1, 0.10000000000000000001]}"
+      },
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "body", "path": "/unique"}]}
+    },
+    {
+      "name": "a number that the schema accepts as written and as rounded is served",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"above\": 0.10000000000000000001, \"below\": 1e-400, \"not\": 2.00000000000000000001}"
+      },
+      "expect": {"status": 204, "operation": "POST /numbers", "catchAll": true}
+    },
+    {
+      "name": "a whole number that floating point holds exactly is judged as written alone",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/numbers",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"large\": 1152921504606846976}"
+      },
+      "expect": {"status": 204, "operation": "POST /numbers", "catchAll": true}
     }
   ]
 }

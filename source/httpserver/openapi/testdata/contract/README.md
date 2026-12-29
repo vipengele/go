@@ -106,6 +106,10 @@ branches that allows an array, in the order of the document; choices with the sa
 are one, and more than 16 are an `unsupported_style`. The value is the first array accepted, or else the
 text of a single item, read as a value that is no array.
 
+An array with more items than its choice of branches allows is not tried, and none of its items is judged. A
+choice allows as many as the smallest `maxItems` (the longest array of an `enum` or a `const` counting as one) of the schemas that apply together, and choices that are one
+as many as the largest of theirs.
+
 Nothing else is tried, so these are refused although the document allows them:
 
 - an array valid only with an item that is not the first reading its position accepts, as `uniqueItems`,
@@ -132,8 +136,26 @@ those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binar
 `contentEncoding`, `title`, `description`, `example`, `examples`, `default`, `deprecated`, `readOnly`,
 `writeOnly`, `$comment`, `externalDocs`, `xml` and `x-` extensions. Any other keyword is a rule.
 
+A server decodes no request body. One sent with a `Content-Encoding` other than `identity`, whatever its
+case, is refused with a 415, unless the operation declares `Content-Encoding` as a header parameter: the body
+is then taken as it was sent. Without a body the header is ignored.
+
 The number types of a language are its own. A whole number that the schema accepts and the type a handler
 asks for cannot hold may be refused with a 400.
+
+A number of a request is judged as it is written, then as a handler gets it. Where 64-bit floating point
+rounds a number of a body or a parameter, the schema has to accept the value with the rounded numbers too:
+`1e-400` is above an `exclusiveMinimum` of 0 and is refused, since it arrives as 0. A refusal then lists the
+first error found in the rounded value. A number is not rounded when its value is the shortest decimal that
+reads as the same 64-bit number, as that of `0.1`, `1.50` and `1e2` is, or the exact value of that number, as
+that of `1152921504606846976` is. A reading of a parameter that is accepted only as written is not accepted,
+and the next one is tried. A request with a number that is rounded so takes at most twice the work.
+
+A refusal lists every error of the parameters, and one error of a body its schema refuses: the first one
+found, after which nothing more of the body is judged. A value that breaks a keyword without subschemas, such
+as `type`, `enum`, `required`, `maxLength` or `maxItems`, is refused before the subschemas beside that keyword
+judge it or anything in it, so no `pattern` in them costs time on a string over the `maxLength`. Which error is
+the first is otherwise the server's own.
 
 A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
@@ -155,8 +177,8 @@ branches of `anyOf`, `oneOf` or `allOf` at every level, so a server judges a val
 remembers the verdict. It compares the items of `uniqueItems` without comparing every pair, whatever the
 items are.
 
-A body nested within that bound is never refused for its size when it is valid, and has its errors
-listed when it is not.
+A body nested within that bound is never refused for its size when it is valid, and has its error listed
+when it is not.
 
 A response with a status of 400 or above, in a case without `body`, to a method other than `HEAD`, is
 a refusal. The runner checks that it is `application/problem+json` with non-empty `type`, `title`,
@@ -178,9 +200,31 @@ duplicates.
 | `reserved_path` | A declaration of `/livez` or `/readyz`. |
 | `invalid_schema` | A schema that does not compile. |
 | `unsupported_style` | A parameter serialised in a way that is not converted, or with more than 16 arrays to try. |
+| `unbounded_schema` | A string without a `maxLength`, an array without a `maxItems`, or names matched by `patternProperties` without a bound, in what a request sends. |
 | `missing_handler` | A declared operation without a handler, with no `catchAll`. |
 | `unknown_operation` | A handler naming no declared operation. |
 | `duplicate_handler` | A second handler for one operation. |
+
+The bounds are those of the schemas a request is judged by: the schemas of the declared parameters and of the
+request bodies that are JSON, and those they lead to through `$ref`, `allOf`, `anyOf`, `oneOf`, `if`, `then`,
+`else`, `dependentSchemas`, `prefixItems`, `items`, `contains`, `unevaluatedItems`, `properties`,
+`patternProperties`, `additionalProperties`, `propertyNames` and `unevaluatedProperties`. The schemas of a
+response are not checked, nor is `not`, in which a bound would let longer values pass.
+
+- A schema whose `type` is or lists `string` needs a `maxLength`, and so does one with a `pattern`, whatever its
+  `type`.
+- One whose `type` is or lists `array` needs a `maxItems`, or `"items": false`. So does one without a `type` that
+  has `items`, `prefixItems`, `contains`, `uniqueItems` or `unevaluatedItems`.
+- One with a `patternProperties` that is not empty needs a `propertyNames` with a `maxLength`, an `enum` or a
+  `const`. A server judges a name by `propertyNames` before it matches it by a pattern, and matches none that is
+  refused.
+- One with an `enum` or a `const` needs none of these.
+- Only the keywords of the same schema object count: a bound beside a `$ref`, or in another branch of an
+  `allOf`, does not bound the schema.
+
+Under a media type range only JSON is judged, so its schema is checked where it states a rule. One that states
+none takes bytes, and a bound would be a rule. A server can be configured to start without the bounds; no case
+here does so.
 
 ## What these files leave to each language
 

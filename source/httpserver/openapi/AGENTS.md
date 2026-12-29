@@ -27,6 +27,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   refuses every null that is not a literal value, so later code needs no nil check of the model; the
   exported `Problem`, its kinds (two of the mock cases' are in `casefile.go` and `casebody.go`) and
   `ProblemsError`.
+- `bounds.go` — the request schemas that do not bound a string, an array or the names of an object. It walks
+  the documents as written, and `ConfigureServer` lists what it finds unless `AllowUnboundedSchemas` is called.
 - `match.go` — path templates and the `matcher`, whose `match` alone decides which operation a request
   has. What skips authentication and what serves the request both ask it.
 - `schema.go` — `compile` builds the `checker` of each operation, compiling every schema once, in place
@@ -34,7 +36,8 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
   formats are asserted.
 - `judge.go` — the `judge`, which holds what is remembered while one body is checked: the verdict of each
   schema on each object and array, and the digests that `uniqueItems` compares. It works on copies of the
-  compiled schemas, which concurrent requests share, and is pooled with them.
+  compiled schemas, which concurrent requests share, and is pooled with them. `judges.refusal` gives the first
+  thing wrong with a request value.
 - `params.go` — the effective parameters, the supported styles and how a text is read as the value the
   schema accepts; the rule is in `testdata/contract/README.md`.
 - `validate.go` — `checker.request` and `checker.response` check what comes in and what goes out; a
@@ -67,12 +70,15 @@ Run from `source/httpserver/openapi`: `go build ./...`, `go vet ./...`,
 - `server.route` alone decides what a request is for. The predicate and `serve` both call it: a second
   way to decide opens a secured operation.
 - A compiled schema is not the library's own: `prepare` wraps the schema of each member and element so
-  that its errors hold no location, and judges `propertyNames` itself. Check a body with `check`, whose
-  work is linear in it. `judgeOf(schema).Validate` gives the verdict on a parameter, which holds no nested
-  value: it remembers nothing, so on a body its work can double with each level. Reading the error of
+  that its errors hold no location, and judges `propertyNames` itself. Judge a request with `judges.refusal`
+  and list the errors of a response with `check`: the work of both is linear in the value.
+  `judgeOf(schema).Validate` remembers nothing, so on a body its work can double with each level. Reading the error of
   `schema.Validate` misplaces it and holds memory in proportion to the body. A keyword that applies a
   schema to a member or an element belongs in `replaceMembers`, one that applies it to the value itself in
   `replaceInPlace` or `judge.copyOf`.
+- The library judges every keyword of a schema beside the one that fails. `judge.copyOf` splits a schema into
+  an `allOf` whose stages it judges in turn, those whose work does not grow with the value first: a keyword
+  put in an earlier stage than its cost allows makes a refused request expensive.
 - `maxDepth` and `maxResponseDepth` guard the stack, since the library recurses: without them a small
   deep body holds hundreds of megabytes, or overflows the stack and ends the process.
 - What a server serves lives in the `HandlerConfig` that `ConfigureServer` returns, never on the `API`,

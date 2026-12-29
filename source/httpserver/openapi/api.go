@@ -22,6 +22,7 @@ type API struct {
 	catchAll   endpoint
 	health     *health.Health
 	authorizer Authorizer
+	unbounded  bool // whether the schemas of a request may leave a length open
 }
 
 // Controller groups the operations of one part of an API.
@@ -69,6 +70,14 @@ func (a *API) Authorizer(authorizer Authorizer) *API {
 	return a
 }
 
+// AllowUnboundedSchemas has Build accept documents whose requests can hold strings, arrays or names for
+// patternProperties of any length. Each schema that allows one is otherwise a ProblemUnboundedSchema. Only the
+// limits of the server on the header and the body then bound them.
+func (a *API) AllowUnboundedSchemas() *API {
+	a.unbounded = true
+	return a
+}
+
 // ServeHTTP answers every request 500: only the handler ConfigureServer returns serves the operations.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logging.Default().ErrorContext(r.Context(),
@@ -82,6 +91,9 @@ func (a *API) ConfigureServer(ctx context.Context, info httpserver.ServerInfo) (
 	operations, known, problems := load(ctx, a.documents)
 	checkers, invalid := compile(operations)
 	problems = append(problems, invalid...)
+	if !a.unbounded {
+		problems = append(problems, unbounded(operations)...)
+	}
 	endpoints, unmatched := a.endpoints(operations, known)
 	problems = append(problems, unmatched...)
 	if len(problems) > 0 {

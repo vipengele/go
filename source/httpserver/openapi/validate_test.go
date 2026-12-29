@@ -84,30 +84,23 @@ func TestBodyErrors(t *testing.T) {
 		"empty":{"items":{"minItems":1}},
 		"never":false}}`
 	tests := []struct {
-		name, body string
-		want       []string
+		name, body, want string
 	}{
-		{"missing", `{}`, []string{`body  is missing the property "a"`, `body  is missing the property "b"`}},
-		{"each undeclared property", `{"a":1,"b":1,"z":1,"y":1}`, []string{"body /y is not allowed", "body /z is not allowed"}},
-		{"leaves, by pointer", `{"a":1,"b":1,"a/~":"s","list":[1,0,"s"]}`, []string{
-			"body /a~1~0 must be integer", "body /list/1 must be at least 1", "body /list/2 must be integer",
-		}},
-		{"alternatives", `{"a":1,"b":1,"any":"s","one":1}`, []string{
-			"body /any must match an allowed schema", "body /one must match exactly one allowed schema",
-		}},
-		{"unevaluated and names", `{"a":1,"b":1,"closed":{"x":1,"w":1},"names":{"long":1},"never":1}`, []string{
-			"body /closed/w is not allowed", "body /names has an invalid property name", "body /never is not allowed",
-		}},
-		{"an undeclared property and a missing one", `{"a":1,"b":1,"both":{"q":1}}`, []string{
-			"body /both is missing the property \"r\"", "body /both/q is not allowed",
-		}},
-		{"each empty array", `{"a":1,"b":1,"empty":[[],[]]}`, []string{
-			"body /empty/0 must have at least 1 items", "body /empty/1 must have at least 1 items",
-		}},
-		{"no duplicate", `{"a":1,"b":1,"twice":1}`, []string{"body /twice must be string"}},
-		{"huge exponent", `{"a":1,"b":1,"list":[1,1e1000000000]}`, []string{"body /list/1 is out of range"}},
-		{"long fraction", `{"a":1,"b":1,"list":[1,1.` + strings.Repeat("0", maxNumberLength) + `1]}`, []string{"body /list/1 is out of range"}},
-		{"long integer", `{"a":1,"b":1,"list":[1,1` + strings.Repeat("0", maxNumberLength) + `]}`, []string{"body /list/1 is out of range"}},
+		{"missing", `{"z":1}`, `body  is missing the property "a"`},
+		{"an undeclared property", `{"a":1,"b":1,"z":1,"y":1}`, "body /y is not allowed"},
+		{"an escaped name", `{"a":1,"b":1,"a/~":"s","list":[0]}`, "body /a~1~0 must be integer"},
+		{"an element", `{"a":1,"b":1,"list":[1,0,"s"],"never":1}`, "body /list/1 must be at least 1"},
+		{"any", `{"a":1,"b":1,"any":"s","one":1}`, "body /any must match an allowed schema"},
+		{"one", `{"a":1,"b":1,"one":1}`, "body /one must match exactly one allowed schema"},
+		{"unevaluated", `{"a":1,"b":1,"closed":{"x":1,"w":1,"v":1}}`, "body /closed/v is not allowed"},
+		{"names", `{"a":1,"b":1,"names":{"long":1}}`, "body /names has an invalid property name"},
+		{"never", `{"a":1,"b":1,"never":1}`, "body /never is not allowed"},
+		{"a schema of allOf ahead of the next", `{"a":1,"b":1,"both":{"q":1}}`, "body /both/q is not allowed"},
+		{"an empty array", `{"a":1,"b":1,"empty":[[1],[],[]]}`, "body /empty/1 must have at least 1 items"},
+		{"twice", `{"a":1,"b":1,"twice":1}`, "body /twice must be string"},
+		{"huge exponent", `{"list":[1,1e1000000000]}`, "body /list/1 is out of range"},
+		{"long fraction", `{"list":[1,1.` + strings.Repeat("0", maxNumberLength) + `1]}`, "body /list/1 is out of range"},
+		{"long integer", `{"list":[1,1` + strings.Repeat("0", maxNumberLength) + `]}`, "body /list/1 is out of range"},
 	}
 	c := checkerOf(t, postSchema(schema))
 	for _, test := range tests {
@@ -115,7 +108,7 @@ func TestBodyErrors(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
 			r.Header.Set("Content-Type", "application/json")
 			_, err := c.request(r, nil)
-			wantFields(t, err, test.want...)
+			wantFields(t, err, test.want)
 		})
 	}
 }
@@ -146,21 +139,7 @@ func TestHugeNumberUnderALongKey(t *testing.T) {
 
 // A request lists a bounded number of errors, the same ones every time, with bounded paths.
 func TestErrorsAreBounded(t *testing.T) {
-	const items = 2000
-	zeros := "[0" + strings.Repeat(",0", items-1) + "]"
 	long := strings.Repeat("k", 100_000)
-
-	// The first paths in the order of their tokens.
-	indices := make([]string, items)
-	for i := range indices {
-		indices[i] = strconv.Itoa(i)
-	}
-	slices.Sort(indices)
-	var flat []string
-	for _, i := range indices[:maxErrors] {
-		flat = append(flat, "body /"+i+" must be string")
-	}
-
 	var query []string
 	var names []string
 	for i := range 2 * maxErrors {
@@ -172,17 +151,6 @@ func TestErrorsAreBounded(t *testing.T) {
 		query = append(query, "query "+name+" is not a declared parameter")
 	}
 
-	// All but one error is of a, so of the two of z the first in the order is listed, although found last.
-	lacked := make([]string, maxErrors-1)
-	var last []string
-	for i := range lacked {
-		lacked[i] = strconv.Quote("p" + strconv.Itoa(100+i))
-		last = append(last, "body /a is missing the property "+lacked[i])
-	}
-	last = append(last, "body /z must be one of the allowed values")
-	lastTwice := `{"allOf":[{"properties":{"a":{"required":[` + strings.Join(lacked, ",") + `]},"z":{"type":"string"}}},
-		{"properties":{"z":{"enum":["s"]}}}]}`
-
 	const list = `{"type":"array","items":{"type":"string"}}`
 	const lists = `{"type":"object","additionalProperties":` + list + `}`
 	const closed = `{"type":"object","additionalProperties":{"type":"object","additionalProperties":false}}`
@@ -190,11 +158,9 @@ func TestErrorsAreBounded(t *testing.T) {
 		name, schema, target, body string
 		want                       []string
 	}{
-		{"many items", list, "/a", zeros, flat},
-		{"many items under a long key", lists, "/a", `{"` + long + `":` + zeros + `}`, []string{"body  must be string"}},
+		{"an item under a long key", lists, "/a", `{"` + long + `":[0]}`, []string{"body  must be string"}},
 		{"a long undeclared property", closed, "/a", `{"a":{"` + long + `":0}}`, []string{"body /a is not allowed"}},
-		{"two errors of the last value", lastTwice, "/a", `{"a":{},"z":0}`, last},
-		{"many undeclared query parameters", list, "/a?" + undeclared, zeros, query},
+		{"many undeclared query parameters", list, "/a?" + undeclared, "[0]", query},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -202,101 +168,6 @@ func TestErrorsAreBounded(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 			_, err := checkerOf(t, postSchema(test.schema)).request(r, nil)
 			wantFields(t, err, test.want...)
-		})
-	}
-}
-
-// The errors of a body are ordered by whole tokens, the name of an undeclared property being the last
-// one of its path, and the same ones are listed however many properties are undeclared.
-func TestUndeclaredPropertiesAreOrderedByPath(t *testing.T) {
-	const integer = `{"type":"integer"}`
-	c := checkerOf(t, postSchema(`{"properties":{"x":{"additionalProperties":false,
-		"properties":{"b":{"properties":{"c":`+integer+`}},"b!":`+integer+`,"y":`+integer+`}},"x!":`+integer+`}}`))
-	const wrong = `"b":{"c":""},"b!":"","y":""`
-	many := make([]string, 0, 2*maxErrors)
-	var listed []string
-	for i := range 2 * maxErrors {
-		name := "u" + strconv.Itoa(1000+i)
-		many = append(many, `"`+name+`":0`)
-		listed = append(listed, "body /x/"+name+" is not allowed")
-	}
-	before := []string{"body /x/a is not allowed", "body /x/b/c must be integer", "body /x/b! must be integer"}
-	tests := []struct {
-		name, body string
-		want       []string
-	}{
-		{"among wrong members", `{"x!":"","x":{"z":0,"a":0,"bb":0,` + wrong + `}}`, append(slices.Clone(before),
-			"body /x/bb is not allowed", "body /x/y must be integer", "body /x/z is not allowed", "body /x! must be integer")},
-		{"more than are listed", `{"x!":"","x":{"a":0,` + strings.Join(many, ",") + `,` + wrong + `}}`,
-			append(slices.Clone(before), listed[:maxErrors-len(before)]...)},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
-			r.Header.Set("Content-Type", "application/json")
-			_, err := c.request(r, nil)
-			wantFields(t, err, test.want...)
-		})
-	}
-}
-
-// Each further failure of a body allocates little, however deep the value it is about and however many
-// others that value has.
-func TestFailuresOfManyNames(t *testing.T) {
-	const levels = 49 // each an object and an array
-	const required = 40
-	lacked := make([]string, required)
-	var missing []string
-	for i := range lacked {
-		lacked[i] = strconv.Quote("p" + strconv.Itoa(10+i))
-	}
-	for _, path := range []string{"/0", "/1", "/10"} {
-		for _, name := range lacked {
-			missing = append(missing, "body "+path+" is missing the property "+name)
-		}
-	}
-	var undeclared []string
-	for i := range maxErrors {
-		undeclared = append(undeclared, "body "+strings.Repeat("/or/0", levels)+"/"+strconv.Itoa(10_000+i)+" is not allowed")
-	}
-	tests := []struct {
-		name, schema string
-		body         func(count int) string
-		count        int
-		failures     int // for each of count
-		bytes        int // the most a further failure allocates, under half of what holding it with its path takes
-		want         []string
-	}{
-		{"undeclared in a deep object", `{"properties":{"or":{"items":{"$ref":"#` + nestedSchema + `"}}},"additionalProperties":false}`,
-			func(count int) string {
-				members := make([]string, count)
-				for i := range members {
-					members[i] = `"` + strconv.Itoa(10_000+i) + `":0`
-				}
-				return strings.Repeat(`{"or":[`, levels) + "{" + strings.Join(members, ",") + "}" + strings.Repeat("]}", levels)
-			}, 2000, 1, 2500, undeclared},
-		{"required of many objects", `{"items":{"required":[` + strings.Join(lacked, ",") + `]}}`,
-			func(count int) string { return "[{}" + strings.Repeat(",{}", count-1) + "]" },
-			2000, required, 400, missing[:maxErrors]},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := checkerOf(t, postSchema(test.schema))
-			allocated := func(count int) int {
-				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body(count)))
-				r.Header.Set("Content-Type", "application/json")
-				var before, after runtime.MemStats
-				runtime.ReadMemStats(&before)
-				_, err := c.request(r, nil)
-				runtime.ReadMemStats(&after)
-				wantFields(t, err, test.want...)
-				return int(after.TotalAlloc - before.TotalAlloc)
-			}
-			// The difference leaves out what the listed errors take.
-			each := (allocated(2*test.count) - allocated(test.count)) / (test.count * test.failures)
-			if each > test.bytes {
-				t.Errorf("allocated %d bytes for each further failure, want at most %d", each, test.bytes)
-			}
 		})
 	}
 }
@@ -313,7 +184,7 @@ func nest(name, inner string, levels int) string {
 }
 
 // check lists the errors of an invalid body and accepts a valid one, whatever its size and depth. A
-// request does the same within maxDepth, and a response deeper than maxResponseDepth is refused.
+// request lists the first of them within maxDepth, and a response deeper than maxResponseDepth is refused.
 func TestLargeBodies(t *testing.T) {
 	const integers = `{"type":"array","items":{"type":"integer"}}`
 	const values = 100_000
@@ -381,7 +252,7 @@ func TestLargeBodies(t *testing.T) {
 				if _, err := c.request(r, nil); err != nil {
 					listed = len(err.(*httpserver.Rejection).Errors)
 				}
-				if want := min(test.failures, maxErrors); listed != want {
+				if want := min(test.failures, 1); listed != want {
 					t.Errorf("request() lists %d errors, want %d", listed, want)
 				}
 			}
@@ -455,8 +326,7 @@ func TestWhatIsHeldForAnInvalidBody(t *testing.T) {
 				runtime.ReadMemStats(&stats)
 				return stats.HeapAlloc
 			}
-			// The format of a value is judged first, so at the last element all others have been, both for the
-			// verdict and to list the errors.
+			// The format of a value is judged first, so at the last element the errors of all others were listed.
 			var most uint64
 			reached := 0
 			schema.Format = &jsonschema.Format{Validate: func(value any) error {
@@ -468,10 +338,15 @@ func TestWhatIsHeldForAnInvalidBody(t *testing.T) {
 			}}
 
 			before := live()
-			invalid := checkBody(schema, document)
+			listed := 0
+			check(schema, document, func(_ []string, failures iter.Seq[failure]) {
+				for range failures {
+					listed++
+				}
+			})
 
-			if len(invalid) == 0 || reached < 2 {
-				t.Fatalf("%d errors, last element judged %d times, want both a verdict and a listing", len(invalid), reached)
+			if listed == 0 || reached == 0 {
+				t.Fatalf("%d errors, last element judged %d times, want it listed", listed, reached)
 			}
 			if held := int64(most) - int64(before); held > elements*each {
 				t.Errorf("held %d bytes for each element, want at most %d", held/elements, each)
@@ -524,7 +399,7 @@ func libraryFailures(err *jsonschema.ValidationError) []locatedFailure {
 }
 
 // check accepts exactly the values the library accepts, and finds in the others the failures the
-// library does.
+// library does. The first thing found wrong is one of them.
 func TestCheckAgreesWithTheLibrary(t *testing.T) {
 	const self = `{"$ref":"#` + nestedSchema + `"}`
 	tests := []struct {
@@ -625,6 +500,17 @@ func TestCheckAgreesWithTheLibrary(t *testing.T) {
 				}
 				if got := found(failuresOf(schema, value)); !slices.Equal(got, want) {
 					t.Errorf("%s: failures = %q, want %q", text, got, want)
+				}
+				location, first, refused := judgesOf(schema).refusal(schema, value)
+				if refused != (err != nil) {
+					t.Errorf("%s: refused = %t, but the library's verdict is %v", text, refused, err)
+				}
+				// Of a schema that leads back to itself, and of the keywords of draft 7, only the verdict is known.
+				if refused && first.keyword != "schema" && !slices.Contains(want, found([]locatedFailure{{location, first}})[0]) {
+					t.Errorf("%s: first failure = %q, want one of %q", text, found([]locatedFailure{{location, first}}), want)
+				}
+				if first.keyword == "schema" && !strings.Contains(test.name, "cycle") && !strings.Contains(test.name, "draft 7") {
+					t.Errorf("%s: the first failure is not known", text)
 				}
 			}
 		})
@@ -1393,4 +1279,80 @@ func (s *statusRecorder) Header() http.Header         { return s.header }
 func (s *statusRecorder) Write(b []byte) (int, error) { return len(b), nil }
 func (s *statusRecorder) WriteHeader(status int) {
 	s.sent = append(s.sent, strconv.Itoa(status)+" "+s.header.Get("Link"))
+}
+
+// A number of a body is judged as written, then as a float64 holds it.
+func TestRoundedNumbersOfABody(t *testing.T) {
+	const exactTenth = "0.1000000000000000055511151231257827021181583404541015625"
+	tests := []struct {
+		schema, body, want string
+	}{
+		{`{"exclusiveMinimum":0}`, `1e-400`, "body  must be greater than 0"},
+		{`{"items":{"exclusiveMinimum":0}}`, `[1,1e-400]`, "body /1 must be greater than 0"},
+		{`{"properties":{"a":{"maximum":1}}}`, `{"a":1.00000000000000000001}`, "body /a must be at most 1"},
+		{`{"const":0.1}`, `0.10000000000000000001`, "body  must be the allowed value"},
+		{`{"const":` + exactTenth + `}`, exactTenth, ""},
+		{`{"const":1.5}`, `1.50`, ""},
+		{`{"const":100}`, `1e2`, ""},
+		{`{"multipleOf":1024}`, `1152921504606846976`, ""},
+		{`{"maximum":9007199254740992}`, `9007199254740993`, "body  must be at most 9.007199254740992e+15"},
+		{`{"const":9007199254740993}`, `9007199254740993`, "body  must be the allowed value"},
+		{`{"type":"integer"}`, `9007199254740993`, ""},
+		// No handler gets a number too large for a float64 rounded.
+		{`{"const":1e400}`, `1e400`, ""},
+	}
+	for _, test := range tests {
+		err := post(checkerOf(t, postSchema(test.schema)), test.body)
+		if test.want == "" {
+			if err != nil {
+				t.Errorf("%s refuses %s: %v", test.schema, test.body, err)
+			}
+			continue
+		}
+		wantFields(t, err, test.want)
+	}
+}
+
+func TestContentEncoding(t *testing.T) {
+	doc := func(parameters string) string {
+		return apiDocument(`{"/a":{"post":{"parameters":[` + parameters + `],"requestBody":{"content":{"application/json":{},"text/plain":{}}}}}}`)
+	}
+	none := checkerOf(t, doc(""))
+	header := checkerOf(t, doc(`{"name":"content-encoding","in":"header","schema":{}}`))
+	query := checkerOf(t, doc(`{"name":"Content-Encoding","in":"query","schema":{}}`))
+	tests := []struct {
+		name      string
+		c         *checker
+		encodings []string
+		body      string
+		refused   bool
+	}{
+		{"no header", none, nil, "1", false},
+		{"identity", none, []string{" Identity "}, "1", false},
+		{"gzip", none, []string{"gzip"}, "1", true},
+		{"an empty one", none, []string{""}, "1", true},
+		{"a list", none, []string{"identity, gzip"}, "1", true},
+		{"two headers", none, []string{"identity", "gzip"}, "1", true},
+		{"no body", none, []string{"gzip"}, "", false},
+		{"declared as a header", header, []string{"gzip"}, "1", false},
+		{"declared as a query parameter", query, []string{"gzip"}, "1", true},
+	}
+	for _, test := range tests {
+		for _, mediaType := range []string{"application/json", "text/plain"} {
+			t.Run(test.name+" "+mediaType, func(t *testing.T) {
+				r := httptest.NewRequest(http.MethodPost, "/a", strings.NewReader(test.body))
+				r.Header.Set("Content-Type", mediaType)
+				r.Header["Content-Encoding"] = test.encodings
+				_, err := test.c.request(r, nil)
+				var rejection *httpserver.Rejection
+				if refused := errors.As(err, &rejection) && rejection.Status == http.StatusUnsupportedMediaType; refused != test.refused {
+					t.Errorf("request() = %v, want refused %t", err, test.refused)
+				}
+				left, _ := io.ReadAll(r.Body)
+				if string(left) != test.body {
+					t.Errorf("left %q of the body, want all of it", left)
+				}
+			})
+		}
+	}
 }

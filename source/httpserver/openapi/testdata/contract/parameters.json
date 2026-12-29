@@ -16,11 +16,11 @@
               {"name": "n", "in": "query", "schema": {"type": "integer", "minimum": 5}},
               {"name": "x", "in": "query", "schema": {"type": "number", "maximum": 2}},
               {"name": "b", "in": "query", "schema": {"type": "boolean"}},
-              {"name": "t", "in": "query", "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}}},
+              {"name": "t", "in": "query", "schema": {"type": "array", "maxItems": 100, "items": {"type": "integer", "minimum": 5}}},
               {
                 "name": "c",
                 "in": "query",
-                "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}},
+                "schema": {"type": "array", "maxItems": 100, "items": {"type": "integer", "minimum": 5}},
                 "explode": false
               }
             ],
@@ -43,7 +43,7 @@
                 "in": "query",
                 "schema": {
                   "anyOf": [
-                    {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": "^[0-9]{3}$"}, {"const": 0}]}},
+                    {"type": "array", "maxItems": 100, "items": {"anyOf": [{"type": "string", "maxLength": 100, "pattern": "^[0-9]{3}$"}, {"const": 0}]}},
                     {"type": "null"}
                   ]
                 }
@@ -60,8 +60,8 @@
                 "in": "query",
                 "schema": {
                   "anyOf": [
-                    {"type": "array", "items": {"type": "integer"}},
-                    {"type": "array", "items": {"type": "string", "maxLength": 1}},
+                    {"type": "array", "maxItems": 100, "items": {"type": "integer"}},
+                    {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 1}},
                     {"const": "all"}
                   ]
                 }
@@ -69,7 +69,7 @@
               {
                 "name": "tuple",
                 "in": "query",
-                "schema": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}]}
+                "schema": {"type": "array", "maxItems": 100, "prefixItems": [{"type": "integer"}, {"type": "string", "maxLength": 100}]}
               }
             ],
             "responses": {"204": {"description": "none"}}
@@ -82,7 +82,7 @@
               {
                 "name": "X-List",
                 "in": "header",
-                "schema": {"type": "array", "items": {"type": "integer", "minimum": 5}}
+                "schema": {"type": "array", "maxItems": 100, "items": {"type": "integer", "minimum": 5}}
               }
             ],
             "responses": {"204": {"description": "none"}}
@@ -102,7 +102,7 @@
         },
         "/required": {
           "get": {
-            "parameters": [{"name": "q", "in": "query", "schema": {"type": "string"}, "required": true}],
+            "parameters": [{"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 100}, "required": true}],
             "responses": {"204": {"description": "none"}}
           }
         },
@@ -121,11 +121,26 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["name"],
-                    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}
+                    "properties": {"name": {"type": "string", "maxLength": 100}, "age": {"type": "integer"}}
                   }
                 }
               }
             },
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "numbers": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/numbers": {
+          "get": {
+            "parameters": [
+              {"name": "n", "in": "query", "schema": {"type": "number", "exclusiveMinimum": 0}},
+              {"name": "u", "in": "query", "schema": {"type": "array", "maxItems": 100, "items": {"type": "number"}, "uniqueItems": true}}
+            ],
             "responses": {"204": {"description": "none"}}
           }
         }
@@ -358,7 +373,7 @@
       "expect": {"status": 204, "operation": "GET /required", "catchAll": true}
     },
     {
-      "name": "every failure of a request is listed at once",
+      "name": "every failure of the parameters is listed at once, before the first one of the body",
       "documents": ["values"],
       "catchAll": {"respond": {"status": 204}},
       "request": {
@@ -376,11 +391,30 @@
           {"in": "query", "path": "extra"},
           {"in": "header", "path": "X-Count"},
           {"in": "cookie", "path": "count"},
-          {"in": "body", "path": ""},
-          {"in": "body", "path": "/age"},
-          {"in": "body", "path": "/nick"}
+          {"in": "body", "path": ""}
         ]
       }
+    },
+    {
+      "name": "a parameter that rounds to its exclusive minimum is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?n=1e-400"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
+    },
+    {
+      "name": "items that round to the same number are duplicates",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?u=0.1&u=0.10000000000000000001"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "u"}]}
+    },
+    {
+      "name": "a parameter that its schema accepts as written and as rounded is served",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?n=0.10000000000000000001"},
+      "expect": {"status": 204, "operation": "GET /numbers", "catchAll": true}
     }
   ]
 }

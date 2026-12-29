@@ -250,11 +250,11 @@ const everything = `{
 	"openapi":"3.1.0","info":{"title":"t","version":"1"},"x-a":{"b":1},"security":[{"oauth":["a"]}],
 	"paths":{
 		"/a/{id}":{
-			"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"$ref":"#/components/parameters/Q"}],
+			"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":9}},{"$ref":"#/components/parameters/Q"}],
 			"post":{
 				"operationId":"o","security":[{"oauth":["a"]},{"key":[]}],
 				"parameters":[
-					{"name":"q","in":"query","explode":false,"schema":{"type":"array","items":{"type":"integer"}}},
+					{"name":"q","in":"query","explode":false,"schema":{"type":"array","maxItems":9,"items":{"type":"integer"}}},
 					{"name":"X-H","in":"header","schema":{"allOf":[{"type":"boolean"}]},"example":true},
 					{"name":"c","in":"cookie","schema":{"$ref":"#/components/schemas/S"},"examples":{"e":{"value":"v"}}}],
 				"requestBody":{"required":true,"content":{
@@ -275,8 +275,8 @@ const everything = `{
 	"components":{
 		"schemas":{"S":{"type":"string","enum":["v"],"default":"v","minLength":1},
 			"O":{"type":["object","null"],"required":["s"],"properties":{"s":{"$ref":"#/components/schemas/S"},"o":{"$ref":"#/components/schemas/O"},"k":{"const":1}},
-				"patternProperties":{"^x":{"examples":[1]}},"additionalProperties":{"oneOf":[{"type":"integer"},{"$ref":"#/components/schemas/S"}]},"$defs":{"d":{"not":{}}}}},
-		"parameters":{"Q":{"name":"r","in":"query","style":"form","schema":{"type":"string"}}},
+				"patternProperties":{"^x":{"examples":[1]}},"propertyNames":{"maxLength":9},"additionalProperties":{"oneOf":[{"type":"integer"},{"$ref":"#/components/schemas/S"}]},"$defs":{"d":{"not":{}}}}},
+		"parameters":{"Q":{"name":"r","in":"query","style":"form","schema":{"type":"string","maxLength":9}}},
 		"requestBodies":{"B":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/S"}}}}},
 		"responses":{"R":{"description":"r","content":{"application/problem+json":{"schema":{"type":"object"}}}}},
 		"headers":{"H":{"schema":{"type":"integer"}}},

@@ -429,3 +429,98 @@ func TestLiteral(t *testing.T) {
 		}
 	}
 }
+
+// A number of a parameter is judged as written, then as the float64 the handler gets.
+func TestRoundedParameters(t *testing.T) {
+	zeros := strings.Repeat("0", maxNumberLength)
+	tests := []struct {
+		name, schema, query string
+		want                any
+		message             string
+	}{
+		{"to an exclusive bound", `{"type":"number","exclusiveMinimum":0}`, "1e-400", nil, "query x must be greater than 0"},
+		{"to a multiple", `{"type":"number","multipleOf":3}`, "3.00000000000000000001", nil, "query x must be a multiple of 3"},
+		{"from a multiple", `{"type":"number","multipleOf":3}`, "9007199254740993", nil, "query x must be a multiple of 3"},
+		{"within the bounds", `{"type":"number","minimum":0}`, "0.10000000000000000001", 0.1, ""},
+		{"held but printed shorter", `{"type":"number","multipleOf":1024}`, "1152921504606846976", 1152921504606846976.0, ""},
+		{"an integer is held", `{"type":"integer","multipleOf":3}`, "9007199254740993", int64(9007199254740993), ""},
+		{"the largest integer", `{"type":"integer","maximum":9223372036854775807}`, "9223372036854775807", int64(math.MaxInt64), ""},
+		{"the next reading", `{"type":["number","string"],"not":{"const":1}}`, "1.00000000000000000001", "1.00000000000000000001", ""},
+		{"items", `{"type":"array","items":{"type":"number"},"uniqueItems":true}`, "0.1&x=0.10000000000000000001", nil,
+			"query x must not have duplicate items"},
+		{"items as written", `{"type":"array","items":{"type":"number"}}`, "0.1&x=0.30000000000000000001", []any{0.1, 0.3}, ""},
+		{"a long fraction over a bound", `{"type":"number","maximum":1}`, "1." + zeros + "1", nil, "query x must be at most 1"},
+		{"a long fraction that is no multiple", `{"type":"number","multipleOf":1}`, "-1." + zeros + "1", nil, "query x must be a multiple of 1"},
+		{"a long number below a bound", `{"type":"number","maximum":3}`, "2." + strings.Repeat("3", maxNumberLength), 2.3333333333333335, ""},
+		{"a long number that is held", `{"type":"number","const":1}`, "1." + zeros, 1.0, ""},
+		{"a tiny one", `{"type":"number","minimum":0}`, "1e-1000000000", 0.0, ""},
+		{"a tiny negative one", `{"type":"number","minimum":0}`, "-1e-1000000000", nil, "query x must be at least 0"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := parameterChecker(t, `"schema":{"type":"string"}`, `{"name":"x","in":"query","schema":`+test.schema+`}`)
+			got, err := c.request(httptest.NewRequest(http.MethodGet, "/?x="+test.query, nil), map[string]string{"p": "a"})
+			if test.message != "" {
+				wantFields(t, err, test.message)
+				return
+			}
+			if err != nil {
+				t.Fatalf("request() = %v", err)
+			}
+			if !reflect.DeepEqual(got.query["x"], test.want) {
+				t.Errorf("x = %#v, want %#v", got.query["x"], test.want)
+			}
+		})
+	}
+}
+
+// An array with more items than its schemas allow is refused before any of them is judged.
+func TestArrayOverItsLimitJudgesNoItem(t *testing.T) {
+	list := func(rules string) string { return `{"type":"array","items":{"pattern":"p"},` + rules + `}` }
+	const three, matches = "x=a&x=b&x=c", 3
+	tests := []struct {
+		name, schema string
+		matches      int    // how many items are judged at least, 0 for none
+		message      string // "" when it is served
+	}{
+		{"within", list(`"maxItems":3`), matches, ""},
+		{"over", list(`"maxItems":2`), 0, "query x must have at most 2 items"},
+		{"over in another schema", list(`"allOf":[{"maxItems":2}]`), 0, "query x must have at most 2 items"},
+		{"over the longest of an enum", list(`"enum":[["a"],["a","b"],"a"]`), 0, "query x must have at most 2 items"},
+		{"over a const", list(`"const":["a"],"maxItems":9`), 0, "query x must have at most 1 items"},
+		{"choices with the same items allow the most of them", list(`"anyOf":[{"maxItems":1},{"maxItems":3},{"maxItems":2}]`), matches, ""},
+		{"over every choice", list(`"anyOf":[{"maxItems":1},{"maxItems":2}]`), 0, "query x must have at most 2 items"},
+		{"the choice that allows them", `{"anyOf":[` + list(`"maxItems":1`) + `,{"type":"array","items":{"type":"string"}}]}`, 0, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := parameterChecker(t, `"schema":{"type":"string"}`, `{"name":"x","in":"query","schema":`+test.schema+`}`)
+			var texts []string
+			for _, s := range append(slices.Clone(c.params[1].schema.AnyOf), c.params[1].schema) {
+				if s.Items2020 != nil && s.Items2020.If.Pattern != nil {
+					s.Items2020.If.Pattern = recordingPattern{&texts}
+				}
+			}
+			_, err := c.request(httptest.NewRequest(http.MethodGet, "/?"+three, nil), map[string]string{"p": "a"})
+			if test.message != "" {
+				wantFields(t, err, test.message)
+			} else if err != nil {
+				t.Errorf("request() = %v, want it served", err)
+			}
+			if len(texts) < test.matches || test.matches == 0 && len(texts) > 0 {
+				t.Errorf("matched %q", texts)
+			}
+		})
+	}
+}
+
+func TestAStringWithACommaIsNoValueOfWhatCanBeAnArray(t *testing.T) {
+	c := parameterChecker(t, `"schema":{"type":"string"}`,
+		`{"name":"x","in":"query","schema":{"type":["array","string"],"items":{"type":"string"},"minItems":2}}`)
+	r := func(query string) *http.Request { return httptest.NewRequest(http.MethodGet, "/?x="+query, nil) }
+	if got, err := c.request(r("a"), map[string]string{"p": "a"}); err != nil || got.query["x"] != "a" {
+		t.Errorf("request() = %v, %v, want the string", got, err)
+	}
+	_, err := c.request(r("a%2Cb"), map[string]string{"p": "a"})
+	wantFields(t, err, "query x must have at least 2 items")
+}

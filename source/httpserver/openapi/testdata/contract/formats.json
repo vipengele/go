@@ -6,67 +6,67 @@
       "paths": {
         "/date-time": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "date-time"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "date-time"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/date": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "date"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "date"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/time": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "time"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "time"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/email": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "email"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "email"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/uuid": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "uuid"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "uuid"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/uri": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "uri"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "uri"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/ipv4": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "ipv4"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "ipv4"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/ipv6": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "ipv6"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "ipv6"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/hostname": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "hostname"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "hostname"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/duration": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "duration"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "duration"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
         "/made-up": {
           "get": {
-            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "format": "made-up"}}],
+            "parameters": [{"name": "v", "in": "query", "schema": {"type": "string", "maxLength": 100, "format": "made-up"}}],
             "responses": {"204": {"description": "none"}}
           }
         },
@@ -80,6 +80,7 @@
                     "properties": {
                       "id": {
                         "type": "string",
+                        "maxLength": 100,
                         "readOnly": true,
                         "deprecated": true,
                         "title": "Identifier",

@@ -49,12 +49,13 @@ func secured(paths string) string {
 		"key":{"type":"apiKey","in":"header","name":"K"}}},"paths":` + paths)
 }
 
+// apiOf returns the API of documents, whose schemas need no bounds.
 func apiOf(documents ...string) *API {
 	data := make([][]byte, len(documents))
 	for i, text := range documents {
 		data[i] = []byte(text)
 	}
-	return New(data...)
+	return New(data...).AllowUnboundedSchemas()
 }
 
 // serverOf builds api, behind an authenticator when principal is not nil, and records its log.

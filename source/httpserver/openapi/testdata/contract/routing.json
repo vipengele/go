@@ -11,7 +11,7 @@
         },
         "/pets/{id}": {
           "get": {
-            "parameters": [{"name": "id", "in": "path", "schema": {"type": "string"}, "required": true}],
+            "parameters": [{"name": "id", "in": "path", "schema": {"type": "string", "maxLength": 100}, "required": true}],
             "responses": {"204": {"description": "none"}}
           }
         },

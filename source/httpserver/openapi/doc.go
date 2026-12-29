@@ -19,6 +19,12 @@
 // once it is valid. Every declared operation needs a handler, or API.CatchAll, and every handler a
 // declared operation.
 //
+// The schemas of the parameters and of the JSON request bodies have to bound what a caller sends: a schema
+// with the type string or a pattern needs a maxLength, one with the type array or a keyword for its items
+// needs a maxItems, and one with patternProperties needs a propertyNames that states a maxLength. An enum or a
+// const bounds a schema too, and so does items: false an array. API.AllowUnboundedSchemas serves documents
+// without these bounds.
+//
 // # Requests
 //
 // Everything is denied unless a document declares it. Only an operation without security, and the
@@ -34,14 +40,19 @@
 //
 // The parameters and the body are then checked, and a request the document does not allow never
 // reaches a handler, but for what a body that is not JSON holds, as said below. Its 400 lists at most
-// 100 errors, those of the parameters first and those of the body ordered by path, token by token. The
+// 100 errors: one for each parameter that is wrong, then the first thing found wrong with the body. The
 // JSON Pointer of a body error has at most 1024 bytes: a longer one names the innermost
 // enclosing value that fits. A JSON body with a schema nests at most 100 levels of
 // arrays and objects, [] being one level and [{}] two: a deeper one is refused with one error, with an
-// empty path, and is not validated. A valid body within the depth bound is never refused for its size, and
-// an invalid one has its errors listed at any size. The work of either grows with the size of the body times
-// that of the schema, however many branches of a recursive schema lead to one value. A JSON body
-// in which an object repeats a name is refused as invalid JSON.
+// empty path, and is not validated. A valid body within the depth bound is never refused for its size. The
+// work of judging one grows with the size of the body times that of the schema, however many branches of a
+// recursive schema lead to one value. A JSON body in which an object repeats a name is refused as invalid
+// JSON.
+//
+// An array parameter with more items than its schema allows is refused before any item is judged. A number
+// that a float64 rounds has to match its schema both as sent and as rounded: 1e-400 is above 0 and reaches a
+// handler as 0. This holds for every number of a JSON body, whatever type the handler decodes it into, and for
+// a parameter handed over as a float64. One handed over as an int64 is exact and is judged as sent.
 //
 // A query parameter that is not declared is refused. One in which a security scheme of the operation
 // carries its API key is declared by that scheme: it is accepted unchecked, for the authenticator to read
@@ -52,6 +63,9 @@
 // the handler must validate the body. Where such a type is matched by a range, type/* or */*, whose
 // schema states a rule, the body is refused with a 415. A schema of only annotations, "type": "string",
 // "format": "binary", contentMediaType and contentEncoding, itself or through $ref, states none.
+//
+// No body is decoded. One with a Content-Encoding other than identity is refused with a 415, unless the
+// operation declares that header as a parameter: the handler then gets the body as it was sent.
 //
 // # Responses
 //

@@ -1,15 +1,15 @@
 package openapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
-	"iter"
-	"maps"
 	"math"
 	"math/big"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -21,10 +21,15 @@ type parameter struct {
 	required bool
 	explode  bool
 	array    bool
-	single   position           // of a value, or of the only item of an array, which the schema may allow as a value
-	arrays   [][]position       // the ways to read an array, in order; the last position of each is for every later item
-	judge    *jsonschema.Schema // judgeOf the schema
+	single   position // of a value, or of the only item of an array, which the schema may allow as a value
+	arrays   []list   // the ways to read an array, in order
 	schema   *jsonschema.Schema
+}
+
+// list is a way to read an array.
+type list struct {
+	positions []position // the last one is for every later item
+	most      int        // the most items its schemas allow
 }
 
 // position is a place for a text. It offers the readings of the text by the types its schemas name or
@@ -46,14 +51,16 @@ const (
 	objectKind
 )
 
-// parameters returns the parameters of the path item, each replaced by the one of the operation with
+// declaredParameter is a parameter as its document declares it.
+type declaredParameter struct {
+	spec    *openapi3.Parameter
+	pointer string
+}
+
+// effectiveParameters returns the parameters of the path item, each replaced by the one of the operation with
 // its name and place, followed by the operation's others.
-func (b *builder) parameters(op *operation) []*parameter {
-	type declared struct {
-		spec    *openapi3.Parameter
-		pointer string
-	}
-	var effective []declared
+func effectiveParameters(op *operation) []declaredParameter {
+	var effective []declaredParameter
 	index := map[string]int{}
 	add := func(owner string, list openapi3.Parameters) {
 		if len(list) == 0 {
@@ -69,7 +76,7 @@ func (b *builder) parameters(op *operation) []*parameter {
 					continue
 				}
 			}
-			entry := declared{spec, pointer + "/" + strconv.Itoa(i)}
+			entry := declaredParameter{spec, pointer + "/" + strconv.Itoa(i)}
 			key := spec.In + " " + name
 			if at, ok := index[key]; ok {
 				effective[at] = entry
@@ -81,9 +88,13 @@ func (b *builder) parameters(op *operation) []*parameter {
 	}
 	add("/paths/"+escapePointer(op.template.path), op.item.Parameters)
 	add(op.pointer, op.spec.Parameters)
+	return effective
+}
 
+// parameters returns the effective parameters that can be served.
+func (b *builder) parameters(op *operation) []*parameter {
 	var result []*parameter
-	for _, entry := range effective {
+	for _, entry := range effectiveParameters(op) {
 		if p := b.parameter(op, entry.spec, entry.pointer); p != nil {
 			result = append(result, p)
 		}
@@ -119,27 +130,29 @@ func (b *builder) parameter(op *operation, spec *openapi3.Parameter, pointer str
 	}
 	p := &parameter{
 		name: spec.Name, in: spec.In, required: spec.Required,
-		explode: style == "form", judge: judgeOf(schema), schema: schema,
+		explode: style == "form", schema: schema,
 	}
 	if spec.Explode != nil {
 		p.explode = *spec.Explode
 	}
-	p.single = positionOf([]*jsonschema.Schema{p.judge})
+	p.single = positionOf([]*jsonschema.Schema{judgeOf(schema)})
 	p.array = p.single.named&arrayKind != 0
 	object := p.single.named&objectKind != 0
 	if p.array {
 		ways := waysOf(schema, nil)
 		if len(ways) == 0 {
-			ways = [][]*jsonschema.Schema{nil} // the schema refuses every array
+			ways = []way{{most: math.MaxInt}} // the schema refuses every array
 		}
-		for _, way := range ways {
-			p.arrays = append(p.arrays, positionsOf(way))
+		for _, w := range ways {
+			p.arrays = append(p.arrays, list{positionsOf(w.schemas), w.most})
 		}
 		if len(p.arrays) > maxArrays {
 			return unsupported("has more than " + strconv.Itoa(maxArrays) + " alternatives for the items of its array")
 		}
-		for _, item := range slices.Concat(p.arrays...) {
-			object = object || item.named&(arrayKind|objectKind) != 0
+		for _, array := range p.arrays {
+			for _, item := range array.positions {
+				object = object || item.named&(arrayKind|objectKind) != 0
+			}
 		}
 	}
 	if object {
@@ -172,7 +185,7 @@ func positionOf(judges []*jsonschema.Schema) position {
 				p.named |= kindOfName[name]
 			}
 		}
-		for _, value := range literals(s) {
+		for _, value := range slices.Concat(literals(s)...) {
 			p.implied |= kindOf(value)
 		}
 		if s.Minimum != nil || s.Maximum != nil || s.ExclusiveMinimum != nil || s.ExclusiveMaximum != nil || s.MultipleOf != nil {
@@ -189,12 +202,12 @@ func positionOf(judges []*jsonschema.Schema) position {
 	return p
 }
 
-// literals returns the values of the enum and const of a prepared schema.
-func literals(s *jsonschema.Schema) []any {
-	var values []any
+// literals returns the values of the enum of a prepared schema and those of its const, each where it has one.
+func literals(s *jsonschema.Schema) [][]any {
+	var values [][]any
 	for _, extension := range s.Extensions {
 		if rule, ok := extension.(allowedRule); ok {
-			values = append(values, rule.values...)
+			values = append(values, rule.values)
 		}
 	}
 	return values
@@ -216,38 +229,56 @@ func kindOf(value any) kinds {
 	return 0
 }
 
-// waysOf returns, for each choice of one branch of every anyOf and oneOf that s applies to an array, the
-// schemas that then have a rule for its items, in the order of the document. Choices with the same
-// schemas are one, and one that allows no array is none. within holds the schemas that led to s: the
-// library refuses a value for which a schema leads back to itself.
+// way is one choice of a branch of every anyOf and oneOf that a schema applies to an array.
+type way struct {
+	schemas []*jsonschema.Schema // those that then have a rule for its items, in the order of the document
+	most    int                  // the most items that all of them allow
+}
+
+// waysOf returns the ways of s, in the order of the document. Choices with the same schemas are one, which
+// allows as many items as any of them, and one that allows no array is none. within holds the schemas that led
+// to s: the library refuses a value for which a schema leads back to itself.
 //
 // Past maxArrays the ways are too many, and the rest of them are left out.
-func waysOf(s *jsonschema.Schema, within []*jsonschema.Schema) [][]*jsonschema.Schema {
-	values := literals(s)
-	isArray := func(value any) bool {
-		_, ok := value.([]any)
-		return ok
-	}
+func waysOf(s *jsonschema.Schema, within []*jsonschema.Schema) []way {
 	switch {
 	case slices.Contains(within, s),
 		s.Bool != nil && !*s.Bool,
-		s.Types != nil && !slices.Contains(s.Types.ToStrings(), "array"),
-		len(values) > 0 && !slices.ContainsFunc(values, isArray):
+		s.Types != nil && !slices.Contains(s.Types.ToStrings(), "array"):
 		return nil
 	}
 	within = append(slices.Clip(within), s)
 
-	ways := [][]*jsonschema.Schema{nil}
+	own := way{most: math.MaxInt}
 	if len(s.PrefixItems) > 0 || itemsOf(s) != nil {
-		ways[0] = []*jsonschema.Schema{s}
+		own.schemas = []*jsonschema.Schema{s}
 	}
-	and := func(others [][]*jsonschema.Schema) {
-		var both [][]*jsonschema.Schema
-		for _, way := range ways {
+	if s.MaxItems != nil {
+		own.most = *s.MaxItems
+	}
+	for _, values := range literals(s) {
+		longest := -1
+		for _, value := range values {
+			if array, ok := value.([]any); ok {
+				longest = max(longest, len(array))
+			}
+		}
+		if longest < 0 {
+			return nil
+		}
+		own.most = min(own.most, longest)
+	}
+
+	ways := []way{own}
+	and := func(others []way) {
+		var both []way
+		for _, w := range ways {
 			for _, other := range others {
-				joined := slices.Concat(way, other)
-				same := func(w []*jsonschema.Schema) bool { return slices.Equal(w, joined) }
-				if len(both) <= maxArrays && !slices.ContainsFunc(both, same) {
+				joined := way{slices.Concat(w.schemas, other.schemas), min(w.most, other.most)}
+				at := slices.IndexFunc(both, func(b way) bool { return slices.Equal(b.schemas, joined.schemas) })
+				if at >= 0 {
+					both[at].most = max(both[at].most, joined.most)
+				} else if len(both) <= maxArrays {
 					both = append(both, joined)
 				}
 			}
@@ -264,7 +295,7 @@ func waysOf(s *jsonschema.Schema, within []*jsonschema.Schema) [][]*jsonschema.S
 		if len(branches) == 0 {
 			continue
 		}
-		var either [][]*jsonschema.Schema
+		var either []way
 		for _, branch := range branches {
 			either = append(either, waysOf(branch, within)...)
 		}
@@ -303,10 +334,10 @@ func positionsOf(way []*jsonschema.Schema) []position {
 	return positions
 }
 
-// read returns the value that items are read as and the schema accepts, or else messages that say what is
-// wrong with the first one tried. It tries one value for each of p.arrays and then p.single, never the
-// combinations of the readings of items, whose number is exponential. An item is read by the prefixItems
-// and items of its position alone, so an array is refused when it is valid only
+// read returns the value that items are read as and the schema accepts, or else a message that says what is
+// wrong with the first one tried. It tries one value for each of p.arrays that allows as many items and then
+// p.single, never the combinations of the readings of items, whose number is exponential. An item is read by
+// the prefixItems and items of its position alone, so an array is refused when it is valid only
 //   - with an item that does not take the first reading its position accepts, as uniqueItems, contains,
 //     oneOf, not and an enum or const of arrays can demand;
 //   - with an item of a type that only contains, an enum or const of arrays, if, then, else, not or
@@ -314,69 +345,134 @@ func positionsOf(way []*jsonschema.Schema) []position {
 //
 // A list-form items, of draft 7, gives no types either: a document that holds one is not loaded. A string
 // with a comma is not tried for a parameter that can be an array.
-func (p *parameter) read(items []string) (any, []string) {
-	var first any
-	var firstErr error
-	accepted := func(value any, err error) bool {
-		if err == nil && p.judge.Validate(value) == nil {
-			return true
+func (p *parameter) read(items []string) (value any, refusal string) {
+	judges := judgesOf(p.schema)
+	accepted := func(r reading, err error) bool {
+		var message string
+		if err != nil {
+			message = err.Error()
+		} else if _, f, refused := r.refusal(judges, p.schema); refused {
+			message = f.text()
 		}
-		if first == nil && firstErr == nil {
-			first, firstErr = value, err
-		}
-		return false
+		refusal = cmp.Or(refusal, message)
+		return message == ""
 	}
-	for _, positions := range p.arrays {
-		if value, err := readItems(positions, items); accepted(value, err) {
-			return value, nil
+	most := 0
+	for _, array := range p.arrays {
+		most = max(most, array.most)
+		if len(items) > array.most {
+			continue // ahead of the items, each of which costs the time its patterns take
+		}
+		if r, err := readItems(judges, array.positions, items); accepted(r, err) {
+			return r.value, ""
 		}
 	}
-	if len(items) == 1 {
-		if value, err := p.single.read(items[0]); accepted(value, err) {
-			return value, nil
+	// A comma in what can be an array always separates items, even an escaped one in a value of its own.
+	if len(items) == 1 && (len(p.arrays) == 0 || !strings.Contains(items[0], ",")) {
+		if r, err := p.single.read(judges, items[0]); accepted(r, err) {
+			return r.value, ""
 		}
 	}
-	if firstErr != nil {
-		return nil, []string{firstErr.Error()}
-	}
-	messages := map[string]bool{}
-	check(p.schema, first, func(_ []string, failures iter.Seq[failure]) {
-		for f := range failures {
-			messages[f.text()] = true
-		}
-	})
-	return nil, slices.Sorted(maps.Keys(messages))
+	return nil, cmp.Or(refusal, "must have at most "+strconv.Itoa(most)+" items")
 }
 
-func readItems(positions []position, items []string) (any, error) {
-	values := make([]any, len(items))
-	for i, item := range items {
-		value, err := positions[min(i, len(positions)-1)].read(item)
-		if err != nil {
-			return nil, err
-		}
-		values[i] = value
+// reading is a value a text is read as. The schema judges it as it is written, and then as the handler gets it
+// where a float64 rounds a number of it.
+type reading struct {
+	value   any // for the handler
+	written any
+	rounded any // written with what a float64 holds in place of its numbers, or nil when that is the same
+}
+
+// readingOf returns the reading of text as value.
+func readingOf(value any, text string) reading {
+	float, isFloat := value.(float64)
+	if !isFloat {
+		return reading{value: value, written: value}
 	}
-	return values, nil
+	number := json.Number(text)
+	r := reading{value: value, written: number}
+	if rounded, changed := roundNumber(number); changed {
+		r.rounded = rounded
+	}
+	if _, huge := hugeNumber(number); huge {
+		r.written = shortened(number, float)
+	}
+	return r
+}
+
+// shortened returns a number that compares with those of a schema as number does, which hugeNumber finds and
+// float holds or rounds: the arithmetic on number itself is not bounded. No schema tells apart what differs past
+// 900 digits or is closer to zero than 1e-999.
+func shortened(number json.Number, float float64) json.Number {
+	if _, changed := roundNumber(number); !changed {
+		return json.Number(strconv.FormatFloat(float, 'g', -1, 64))
+	}
+	if float == 0 {
+		sign := ""
+		if number[0] == '-' {
+			sign = "-"
+		}
+		return json.Number(sign + "1e-999")
+	}
+	const most = 900
+	digits, exponent, _ := strings.Cut(plainNumber(number.String()), "e")
+	if len(digits) <= most {
+		return json.Number(digits + "e" + exponent)
+	}
+	power, _ := strconv.Atoi(exponent) // float is not 0, so it is small
+	return json.Number(digits[:most] + "1e" + strconv.Itoa(power+len(digits)-most-1))
+}
+
+// refusal returns what judges.refusal does for a reading.
+func (r reading) refusal(judges *judges, schema *jsonschema.Schema) (location []string, f failure, refused bool) {
+	location, f, refused = judges.refusal(schema, r.written)
+	if !refused && r.rounded != nil {
+		return judges.refusal(schema, r.rounded)
+	}
+	return location, f, refused
+}
+
+func readItems(judges *judges, positions []position, items []string) (reading, error) {
+	values, written, rounded := make([]any, len(items)), make([]any, len(items)), make([]any, len(items))
+	rounds := false
+	for i, item := range items {
+		r, err := positions[min(i, len(positions)-1)].read(judges, item)
+		if err != nil {
+			return reading{}, err
+		}
+		values[i], written[i], rounded[i] = r.value, r.written, r.written
+		if r.rounded != nil {
+			rounded[i], rounds = r.rounded, true
+		}
+	}
+	array := reading{value: values, written: written}
+	if rounds {
+		array.rounded = rounded
+	}
+	return array, nil
 }
 
 // read returns the first reading of text that p accepts, or else its first one, for the schema of the whole
 // value to refuse.
-func (p position) read(text string) (any, error) {
+func (p position) read(judges *judges, text string) (reading, error) {
 	values, err := p.readings(text)
 	if err != nil {
-		return nil, err
+		return reading{}, err
 	}
 	if len(values) == 1 {
-		return values[0], nil // there is nothing to choose
+		return readingOf(values[0], text), nil // there is nothing to choose
 	}
 	for _, value := range values {
-		refuses := func(judge *jsonschema.Schema) bool { return judge.Validate(value) != nil }
+		r := readingOf(value, text)
+		refuses := func(judge *jsonschema.Schema) bool {
+			return !judges.accepts(judge.If, r.written) || r.rounded != nil && !judges.accepts(judge.If, r.rounded)
+		}
 		if !slices.ContainsFunc(p.judges, refuses) {
-			return value, nil
+			return r, nil
 		}
 	}
-	return values[0], nil
+	return readingOf(values[0], text), nil
 }
 
 // readings returns what text can be read as, in order of preference: as a number or boolean of a type p
@@ -438,7 +534,7 @@ func (k kinds) literal(text string) (any, error) {
 		case fits:
 			return value, nil
 		case whole && k&numberKind == 0:
-			return nil, errors.New("is out of range")
+			return nil, errors.New(outOfRange)
 		}
 	}
 	if k&numberKind != 0 {

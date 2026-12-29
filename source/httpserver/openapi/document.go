@@ -35,6 +35,9 @@ const (
 	ProblemInvalidSchema ProblemKind = "invalid_schema"
 	// ProblemUnsupportedStyle is a parameter serialised in an unsupported way.
 	ProblemUnsupportedStyle ProblemKind = "unsupported_style"
+	// ProblemUnboundedSchema is a schema of a request that leaves the length of a string, of an array or of
+	// the names patternProperties matches open. API.AllowUnboundedSchemas has such a document accepted.
+	ProblemUnboundedSchema ProblemKind = "unbounded_schema"
 	// ProblemMissingHandler is a declared operation without a handler.
 	ProblemMissingHandler ProblemKind = "missing_handler"
 	// ProblemUnknownOperation is a handler or a mock case for an operation no document declares.

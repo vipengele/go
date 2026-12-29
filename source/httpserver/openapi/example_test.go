@@ -21,7 +21,7 @@ const petsDocument = `{
 		"securitySchemes": {"token": {"type": "http", "scheme": "bearer"}},
 		"schemas": {"Pet": {
 			"type": "object", "required": ["name"], "additionalProperties": false,
-			"properties": {"name": {"type": "string", "minLength": 1}}
+			"properties": {"name": {"type": "string", "minLength": 1, "maxLength": 100}}
 		}}
 	},
 	"paths": {
