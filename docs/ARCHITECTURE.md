@@ -58,7 +58,7 @@ flowchart LR
 | `httpserver/openapi` | the operations of OpenAPI 3.1 documents, served through `httpserver` | `httpserver`, `commons` |
 | `httpclient` | the client as a chain of **Filter**s | `resilience`, `commons` |
 | `resilience` | retry, circuit breaker, rate limiter, bulkhead, timeout | `commons` |
-| `github` | a client for GitHub's API, as a read client and a write client; excluded from releases, so no project can require it at a tag | `httpclient`, `resilience`, `commons` |
+| `github` | a client for GitHub's API, as a read client and a write client | `httpclient`, `resilience`, `commons` |
 | `postgres` | pools for the pooled and direct endpoints, and forward migrations | none |
 | `filestore`, `filestore/s3` | named files kept current, and their S3 store | `commons`; the store also `filestore`, `httpclient` |
 | `jobs/core` | model, store and waker seams of the jobs group | `commons` |

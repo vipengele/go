@@ -38,7 +38,10 @@ golangci-lint run
   signed URL GitHub redirects to holds a credential. A change to it keeps both.
 - A GraphQL query goes through `Query` or `QueryPages`, never a hand-written document, and no
   mutation is exported.
-- A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write.
+- A new method is listed in `TestOnlyAClientHasTheWrites` as a read or a write, and a write also in
+  the table of `TestAWriteIsSentAgainOnlyAfterARateLimit`.
+- A string the caller gives as one path segment of a write (a label name, a SHA, a workflow) goes
+  through `pathSegment`, which escapes it and refuses an empty or dot segment.
 - A request that sets `HandlesNotModified` or `If-None-Match` bypasses the cache. A read that sends
   its own `Accept` must, since the cache keys an entry by URL alone.
 - A list ends on a page whose `Link` names no next one, whatever its size. Such a page is never cached:
@@ -65,4 +68,3 @@ golangci-lint run
   limit ends or for 30 seconds, never past the token's expiry: `httpclient.OAuth2` keeps none, and would
   exchange again beside every call, with no caller seeing the error. A 401 in that time starts no
   exchange and fails the call with the kept error. No other error is kept.
-- `.toleo.yaml` excludes the project from releases, so no tag is cut for it.

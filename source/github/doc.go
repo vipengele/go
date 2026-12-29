@@ -1,5 +1,6 @@
 // Package github is a client for GitHub's REST and GraphQL APIs, built on
-// go.vipengele.org/httpclient. It reads from both, and also asks for a web page and downloads files.
+// go.vipengele.org/httpclient. It reads from both, writes to the REST API, and also asks for a web page
+// and downloads files.
 //
 // The client comes as two types: ReadClient has no method that writes, and
 // Client has the writes. A request GitHub refuses is returned as a typed error.
@@ -7,6 +8,22 @@
 // Both types read pull requests with their files, reviews, review comments and review threads; issues
 // with their comments, events and links; labels; commit statuses, check runs and workflow runs; an
 // account's permission; the signed-in user; and one file's contents.
+//
+// Only a Client writes. It creates and updates issue comments; submits reviews, comments on a file
+// of a pull request, and replies to and deletes review comments; creates, updates and deletes labels,
+// and adds them to and removes them from issues and pull requests; sets commit statuses; and
+// dispatches workflows. A review and its comments are made together or not at all: one comment GitHub
+// cannot place fails the whole review.
+//
+// A write is sent again after a rate limit, which GitHub answers without doing the work. After a 5xx
+// or a lost connection the call returns the error and sends nothing more: the change may have been
+// made, so whether to ask again is the caller's to decide. An error in reading the answer to a write
+// does not undo it either. With an Installation, a write answered with a 401 can also be sent once
+// more, with another installation token, as httpclient.OAuth2 does for any request.
+//
+// DeleteReviewComment, DeleteLabel and RemoveLabel return an error matching ErrNotFound on a 404.
+// Whether something already gone counts as success is the caller's to decide, and GitHub answers 404
+// also for what the credential may not see.
 //
 // No type says whether the viewer wrote something. GitHub's viewer is the person under a person's
 // token and the App under an App's, so the same answer would mean a different author for each. An

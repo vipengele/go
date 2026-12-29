@@ -287,3 +287,29 @@ func ExampleReadClient_FileContent() {
 
 	fmt.Printf("%s", content)
 }
+
+// A review that fails with a 5xx or a lost connection may have been submitted, so it is not sent
+// again without looking.
+func ExampleClient_CreateReview() {
+	client, err := github.NewClient("my-tool/1.0", github.Token(os.Getenv("GITHUB_TOKEN")))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	review, err := client.CreateReview(context.Background(), "owner", "repo", 1, github.NewReview{
+		Event: "COMMENT",
+		Body:  "One remark.",
+		Comments: []github.NewReviewComment{
+			{Path: "main.go", Line: 12, Side: "RIGHT", Body: "This error is dropped."},
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(review.URL)
+}
