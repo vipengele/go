@@ -316,3 +316,40 @@ func TestCachedListThatFillsThePageLimitIsReadAgain(t *testing.T) {
 		t.Errorf("puts = %d, want the first page alone", cache.puts)
 	}
 }
+
+func TestCachedListThatShrankToThePageLimitFits(t *testing.T) {
+	answers := []http.HandlerFunc{
+		answer(200, `[1,2]`, "ETag", `"a"`, "Link", `<u>; rel="next"`),
+		answer(200, `[1,2]`, "ETag", `"a"`),
+	}
+	served := 0
+	s := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// The ETag covers the body alone, so a 304 says nothing of the next page and holds no Link.
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+
+			return
+		}
+
+		answers[served](w, r)
+		served++
+	})
+	c := newClient(t, s.URL, WithCache(newMapCache()))
+	read := func() ([]int, error) {
+		return List[int](t.Context(), c, Request{Method: http.MethodGet, Path: "/x"},
+			ListOptions{PageSize: 2, MaxPages: 1})
+	}
+
+	var limited *PageLimitError
+	if got, err := read(); !errors.As(err, &limited) {
+		t.Fatalf("list = %v, %v, want a *PageLimitError", got, err)
+	}
+
+	if got, err := read(); err != nil || !slices.Equal(got, []int{1, 2}) {
+		t.Errorf("list = %v, %v", got, err)
+	}
+
+	if got := conditions(s); !slices.Equal(got, []string{"", ""}) {
+		t.Errorf("If-None-Match = %q", got)
+	}
+}

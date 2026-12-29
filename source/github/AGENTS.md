@@ -33,7 +33,8 @@ golangci-lint run
 - A request that sets `HandlesNotModified` or `If-None-Match` bypasses the cache. A read that sends
   its own `Accept` must, since the cache keys an entry by URL alone.
 - A list ends on a page whose `Link` names no next one, whatever its size. Such a page is never cached:
-  a 304 to it would end a list that has grown.
+  a 304 to it would end a list that has grown. Nor is the page at `MaxPages`: the next relation restored to
+  a 304 would fail a list that has shrunk to fit.
 - `depguard` in `.golangci.yml` allows the standard library and the packages it names, each ending in
   `$`: an entry without it matches by prefix, so `go.vipengele.org/github` would admit
   `go.vipengele.org/github/app`. A new package, of this module or a sibling, needs its own entry.

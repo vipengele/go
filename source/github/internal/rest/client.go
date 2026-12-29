@@ -67,6 +67,8 @@ type Request struct {
 	graphQL bool
 	// paginated marks a page of a list, which is cached only when it names a next page.
 	paginated bool
+	// uncached keeps a read out of the Cache: no condition is sent and nothing is stored.
+	uncached bool
 }
 
 // A Response is an answer with a status below 300, or a 304 the Request handles, read whole.
@@ -208,7 +210,7 @@ func (c *Client) send(ctx context.Context, r Request, reads bool) (*Response, er
 		paginated:          r.paginated,
 		maxResponseBytes:   r.MaxResponseBytes,
 		// A request that handles a 304 manages its conditions itself.
-		cacheable: reads && r.Method == http.MethodGet && !r.HandlesNotModified,
+		cacheable: reads && r.Method == http.MethodGet && !r.HandlesNotModified && !r.uncached,
 	}
 
 	req := c.http.Request(r.Method, r.Path)

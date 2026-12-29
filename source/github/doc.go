@@ -31,7 +31,9 @@
 // WithCache takes one cache per credential: an entry is per URL and holds what
 // the token could see. FileContent is never cached, since what its URL answers
 // depends on the Accept header. The page of a list that names no next page is
-// never cached either, since the list can grow while that page stays the same. A 304 spares rate limit quota only when the client is
+// never cached either, since the list can grow while that page stays the same,
+// nor is the page at MaxPages, since the list can shrink to end there while that
+// page stays the same. A 304 spares rate limit quota only when the client is
 // authenticated.
 //
 // A rate-limited call waits for the time Retry-After gives when the answer

@@ -298,7 +298,8 @@ func decodeTotal(answer map[string]json.RawMessage) (int, error) {
 
 // paginate reads the pages of r, from 1, and joins what decode returns for each. The Link header says
 // only whether there is a next page: its URL is not followed. A page that names no next one ends the
-// list, whatever its size, since no such page is answered from the Cache.
+// list, whatever its size, since no such page is answered from the Cache. The page at MaxPages is read
+// without the Cache: a next relation restored to a 304 there fails a list that has shrunk to fit.
 func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions, decode func([]byte) ([]T, error)) ([]T, error) {
 	opts, err := opts.withDefaults()
 	if err != nil {
@@ -318,6 +319,7 @@ func paginate[T any](ctx context.Context, c *Client, r Request, opts ListOptions
 
 	for page := 1; page <= opts.MaxPages; page++ {
 		query.Set("page", strconv.Itoa(page))
+		r.uncached = page == opts.MaxPages
 
 		resp, err := c.Read(ctx, r)
 		if err != nil {
