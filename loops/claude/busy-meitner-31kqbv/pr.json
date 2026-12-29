@@ -599,16 +599,265 @@
       "severity": "AMBER",
       "test": "TestCachedListThatShrankToThePageLimitFits",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/issues.go:32-51",
+        "source/github/issues.go:64-87",
+        "source/github/checks.go:28-51"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A tool saves the []Issue from BlockedBy to a JSON state file and reads it back into []Issue. json.Marshal omits Repository and IsPullRequest, and Issue.UnmarshalJSON finds no repository_url or pull_request, so every issue comes back with an empty Repository and IsPullRequest false, with no error. The same round trip on []IssueComment fails with `the issue_url \"\" of a comment ends in no issue number`. No caller in the tree does this; it is reachable through the public types.\n\nDecode into unexported wire types inside the read methods and convert to plain exported structs with ordinary JSON tags, or state in each type's doc that it does not survive an encoding/json round trip.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 78a563baec49 -->\n",
+        "fingerprint": "78a563baec49",
+        "issue": "**AMBER \u2014 correctness**\n\nThe exported result types decode through a custom UnmarshalJSON that expects GitHub's wire shape, but tag the derived fields `json:\"-\"` and have no matching MarshalJSON. Encoding a value and decoding it again with encoding/json fails for IssueComment. For Issue it silently drops Repository and IsPullRequest, and for CheckRun it drops AppSlug and SuiteID. A caller that stores or passes on these values loses data, silently for two of the three types.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+        "roots": [
+          5081806585
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "78a563baec49",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 80,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No project requires the module and nothing encodes these types",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "No project requires the module and nothing encodes these types",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/issues.go:104-123",
+        "source/github/issues_test.go:105",
+        "source/github/issues_test.go:148"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A tool calls the exported ReadClient.Issues(ctx, owner, repo, \"open\", []string{cfg.Label}, ListOptions{}) with cfg.Label unset. The comma check passes, len(labels) is 1, and query.Set(\"labels\", \"\") sends `?labels=&state=open`. GitHub ignores the empty filter and returns all open issues, so the tool processes unlabelled issues as if they carried its label. No caller in the tree passes this; the entry point is the public API. That GitHub ignores an empty labels value was not confirmed here.\n\nRefuse an empty label in the same loop, with the same kind of error as a label that holds a comma.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 7f652442f67d -->\n",
+        "fingerprint": "7f652442f67d",
+        "issue": "**AMBER \u2014 correctness**\n\nIssues rejects a label that holds a comma because GitHub's filter cannot name it, but accepts an empty label, which the filter cannot name either. With labels = [\"\"] the request carries `labels=`, which GitHub treats as no filter. The call then returns every issue of the state with no error, although the doc says an issue is listed only when it has every one of labels. The caller silently gets, and may act on, issues it meant to exclude.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+        "roots": [
+          5081806593
+        ],
+        "severity": "AMBER",
+        "start_line": 121
+      },
+      "fingerprint": "7f652442f67d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 121,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The only calls to Issues are its tests; none passes an empty label",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "The only calls to Issues are its tests; none passes an empty label",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "no-repro",
+      "evidence": [
+        "source/github/internal/rest/page.go:299-301",
+        "source/github/issues.go:123"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A caller lists state \"all\" on a repository with well over 10,000 issues and pull requests, with MaxPages set to 200. paginate (internal/rest/page.go:320-326) sends page=101 and onward without following the `after` cursor of rel=next. GitHub answers 422, saying that pagination with the page parameter is not supported for large datasets, and the whole call fails after about 100 requests. The GitHub behaviour and its exact threshold are from memory and were not confirmed here.\n\nCheck the behaviour against a large repository. If it holds, carry the `after` parameter of the rel=next URL into the next request, or document the depth past which Issues cannot read.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 a65005549dc7 -->\n",
+        "fingerprint": "a65005549dc7",
+        "issue": "**AMBER \u2014 correctness**\n\nIssues pages by incrementing `page` and ignores the URL in the Link header. GitHub's issue listing refuses the page parameter deep into large datasets and asks for cursor pagination (`after`/`before`), which it names in the Link URL. A repository past that depth can then never be listed, and raising MaxPages, the remedy a *PageLimitError suggests, ends in a 422 instead.\n\n",
+        "origin": "introduced",
+        "path": "source/github/issues.go",
+        "reviewed_head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+        "roots": [
+          5081806601
+        ],
+        "severity": "AMBER",
+        "start_line": 123
+      },
+      "fingerprint": "a65005549dc7",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 123,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/issues.go",
+      "reachable_by": null,
+      "reason": "no repro: GitHub REST docs state no limit on the page parameter; the live API was not tried, since no repository large enough is within this session access",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "cd67d0c6db5af0d3fb229ad03a4eff2b48374ed4",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/threads.go:12-14",
+        "source/github/internal/rest/ratelimit.go:82-94"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": " An account that can comment on a public pull request posts about 130 review comments of 65536 four-byte characters (about 256 KiB each), or about 260 comments of 65536 double quotes (each two bytes in JSON), spread over a few threads so that they fall in the first 25 threads and the first 50 comments of each. This assumes GitHub's comment limit is 65536 characters, which I did not confirm by a request. An application calls the exported ReadClient.ReviewThreads(ctx, owner, repo, n, ListOptions{}), as example_test.go does; no other caller exists in the tree. The first GraphQL answer exceeds the 32 MiB default (internal/rest/options.go:15), decide in internal/rest/ratelimit.go:90-93 returns ResponseTooLargeError with DoNotRetry, and ReviewThreads returns no threads. Every later default call fails the same way until the comments are removed.\n\nChoose defaults whose product of maximum-size bodies stays under the 32 MiB default cap, for example about 10 threads with 10 comments (the remaining comments are already paged by threadComments), or halve the page size when the answer is a *httpclient.ResponseTooLargeError. At the least, document on ReviewThreads that a smaller PageSize is the remedy for that error.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 84cb6a3da8f2 -->\n",
+        "fingerprint": "84cb6a3da8f2",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nWith zero ListOptions, ReviewThreads asks for 25 threads with 50 comments each, up to 1250 comment bodies in one answer. The client refuses a success body above 32 MiB. Comment bodies are untrusted text that anyone who can comment on a pull request writes, so a commenter can push one answer over the cap and make every default ReviewThreads call on that pull request fail. The failure is loud (*httpclient.ResponseTooLargeError), but it is not retried and no smaller page is tried, and neither the ReviewThreads doc nor ListOptions says that PageSize must be lowered. The commenter gains the power to stop a tool from reading the other people's review threads on that pull request. Overlaps the performance axis (response sizing).\n\n",
+        "origin": "introduced",
+        "path": "source/github/threads.go",
+        "reviewed_head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+        "roots": [
+          5081806603
+        ],
+        "severity": "AMBER",
+        "start_line": 14
+      },
+      "fingerprint": "84cb6a3da8f2",
+      "fix_files": [
+        "source/github/threads.go",
+        "source/github/threads_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 14,
+      "loses": "A tool loses every review thread of a pull request until oversized comments are removed.",
+      "needs": [
+        {
+          "condition": "A commenter posts over a hundred comments near the maximum size",
+          "line": "source/github/internal/rest/options.go:15"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/github/threads.go",
+      "reachable_by": "source/github/example_test.go:100",
+      "reason": "The first answer asks for at most 75 comment bodies by default",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReviewThreadsAsksForFewCommentsWithEachThreadByDefault",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/page.go:336-338",
+        "source/github/options.go:36-39"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": " A client built with WithAPIURL points at an Enterprise Server or an API gateway that drops the Link response header. ReviewComments on a pull request with 250 comments gets 100 items on page 1 with no Link. hasNext(nil) is false, so paginate returns 100 comments and a nil error, and the caller misses 150. The origin base would have requested page 2. No deployment that strips the header was identified; the trigger is an intermediary outside the tree.\n\nSince last pages are no longer cached, a full 200 page with no Link header at all could be followed by one more page read when page is below MaxPages. Otherwise, document that the API URL must pass the Link header through.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 61ba8005252a -->\n",
+        "fingerprint": "61ba8005252a",
+        "issue": "**AMBER \u2014 correctness**\n\nA full page with no Link header at all now ends the list successfully. At the origin base such a page made the pager read on, so a missing header could not cut a list. An array list has no total_count to reveal the cut, so if the header is lost the caller gets the first 100 items as if they were the whole list, against the documented contract that a list call reads every page or fails.\n\n",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/page.go",
+        "reviewed_head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+        "roots": [
+          5081806768
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "61ba8005252a",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Nothing ships or documents an intermediary that strips the Link header",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 5,
+      "path": "source/github/internal/rest/page.go",
+      "reachable_by": null,
+      "reason": "Nothing ships or documents an intermediary that strips the Link header",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
-    "pass": 5,
-    "review_base": "ca27fb509ac41782ef478a3846484bd01c279303",
-    "started": "2026-12-29T04:16:17Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
@@ -690,6 +939,25 @@
       "head_before": "ca27fb509ac41782ef478a3846484bd01c279303",
       "pass": 4,
       "recorded": "2026-12-29T04:12:31Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "cd67d0c6db5af0d3fb229ad03a4eff2b48374ed4"
+      ],
+      "fingerprints": [
+        "61ba8005252a",
+        "78a563baec49",
+        "7f652442f67d",
+        "84cb6a3da8f2",
+        "a65005549dc7"
+      ],
+      "head_after": "cd67d0c6db5af0d3fb229ad03a4eff2b48374ed4",
+      "head_before": "7de35e5a59cb4763cc26ae303d5844a3ff2449ff",
+      "pass": 5,
+      "recorded": "2026-12-29T04:17:57Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
