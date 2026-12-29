@@ -189,6 +189,15 @@ func TestTheSignedQueryIsInNoErrorAndNoLogRecord(t *testing.T) {
 	slog.SetDefault(slog.New(records))
 	t.Cleanup(func() { slog.SetDefault(before) })
 
+	// redirectingTo answers with a Location as it is written, one that does not parse included.
+	redirectingTo := func(location string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+	failed := func(err error) bool { return err != nil }
+
 	tests := map[string]struct {
 		asset http.HandlerFunc
 		check func(error) bool
@@ -230,13 +239,10 @@ func TestTheSignedQueryIsInNoErrorAndNoLogRecord(t *testing.T) {
 			func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
 			func(err error) bool { return errors.Is(err, context.DeadlineExceeded) },
 		},
-		"a Location that does not parse": {
-			func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Location", "http://assets.example/%zz?"+signature)
-				w.WriteHeader(http.StatusFound)
-			},
-			func(err error) bool { return err != nil },
-		},
+		"a Location that does not parse":  {redirectingTo("http://assets.example/%zz?" + signature), failed},
+		"a space in the userinfo":         {redirectingTo("http://user:signedsecret ss@assets.example/f"), failed},
+		"a slash in the userinfo":         {redirectingTo("http://user:signedsecret/ret@assets.example/f"), failed},
+		"a question mark in the userinfo": {redirectingTo("http://user:signedsecret?ss@assets.example/f"), failed},
 		"too many redirects": {
 			func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, r.URL.String(), http.StatusFound) },
 			func(err error) bool {

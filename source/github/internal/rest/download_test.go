@@ -3,9 +3,11 @@ package rest
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -124,6 +126,27 @@ func TestTheErrorOfARequestQuotesNoSecretOfAURL(t *testing.T) {
 
 		if errors.Is(got, cause) != errors.Is(err, cause) {
 			t.Errorf("%s: errors.Is() = %t", name, errors.Is(got, cause))
+		}
+	}
+}
+
+func TestTheErrorOfARequestKeepsTheTextOfAKnownCause(t *testing.T) {
+	refusal := errors.New("not this one")
+
+	for name, tt := range map[string]struct {
+		cause error
+		want  string
+	}{
+		"a network error":  {&net.OpError{Op: "dial", Net: "tcp", Err: refusal}, "dial tcp: not this one"},
+		"a certificate":    {&tls.CertificateVerificationError{Err: refusal}, "tls: failed to verify certificate: not this one"},
+		"a closed stream":  {io.EOF, "EOF"},
+		"a cancellation":   {context.Canceled, "context canceled"},
+		"a caller refusal": {&redirectRefusedError{err: fmt.Errorf("https://a.example/f?sig=ghp_query: %w", refusal)}, "https://a.example/f"},
+		"an unknown cause": {refusal, "the request failed"},
+	} {
+		got := withoutQueries(&url.Error{Op: "Get", URL: "https://a.example", Err: tt.cause})
+		if got.Error() != tt.want || !errors.Is(got, tt.cause) {
+			t.Errorf("%s: withoutQueries() = %v, want %q", name, got, tt.want)
 		}
 	}
 }

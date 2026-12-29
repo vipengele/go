@@ -2,13 +2,13 @@ package rest
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -256,21 +256,46 @@ func withoutQueries(err error) error {
 		return &httpclient.RedirectLimitError{Limit: limit.Limit, Location: bareLocation(limit.Location)}
 	}
 
-	cause := err
+	// The text of any other error can quote a Location whole, as that of one that does not parse does,
+	// so only that of a cause known not to is kept.
+	var refused *redirectRefusedError
+	if errors.As(err, &refused) {
+		// A query or a fragment starts at the first of these characters, and the text after it is given up.
+		text := refused.Error()
+		if i := strings.IndexAny(text, "?#"); i >= 0 {
+			text = text[:i]
+		}
 
-	var sent *url.Error
-	for errors.As(cause, &sent) {
-		cause = sent.Err
+		return newDownloadError(text, err)
 	}
 
-	// A cause can quote a URL itself, as that of a Location that does not parse does. A query or a
-	// fragment starts at the first of these characters, and the text after it is given up.
-	text := cause.Error()
-	if i := strings.IndexAny(text, "?#"); i >= 0 {
-		text = text[:i]
+	if text, ok := unquotingCause(err); ok {
+		return newDownloadError(text, err)
 	}
 
-	return newDownloadError(regexp.MustCompile(`//[^/\s]*@`).ReplaceAllString(text, "//"), err)
+	return newDownloadError("the request failed", err)
+}
+
+// unquotingCause returns the text of the cause of err that is known to quote nothing of a Location, and
+// whether err has such a cause.
+func unquotingCause(err error) (string, bool) {
+	var network *net.OpError
+	if errors.As(err, &network) {
+		return network.Error(), true
+	}
+
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &certificate) {
+		return certificate.Error(), true
+	}
+
+	for _, known := range []error{io.ErrUnexpectedEOF, io.EOF, context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, known) {
+			return known.Error(), true
+		}
+	}
+
+	return "", false
 }
 
 // bodyError returns the error to report for err, the failure of a read of a body. The text of such an
@@ -281,15 +306,8 @@ func bodyError(err error) error {
 		return tooLarge
 	}
 
-	var network *net.OpError
-	if errors.As(err, &network) {
-		return newDownloadError("read the body: "+network.Error(), err)
-	}
-
-	for _, known := range []error{io.ErrUnexpectedEOF, context.DeadlineExceeded, context.Canceled} {
-		if errors.Is(err, known) {
-			return newDownloadError("read the body: "+known.Error(), err)
-		}
+	if text, ok := unquotingCause(err); ok {
+		return newDownloadError("read the body: "+text, err)
 	}
 
 	return newDownloadError("the body could not be read", err)
