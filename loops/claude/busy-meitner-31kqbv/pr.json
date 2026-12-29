@@ -441,7 +441,13 @@
     }
   ],
   "max": 5,
-  "open": null,
+  "open": {
+    "head": "ca27fb509ac41782ef478a3846484bd01c279303",
+    "pass": 4,
+    "review_base": "d65ca1176e29e164f6afcaed06e2d73bc7bb561b",
+    "started": "2026-12-29T04:10:06Z",
+    "step": "pass"
+  },
   "origin_base": "e46480ca85ffc48ed66acb7602665a537485635e",
   "phase": "pr",
   "steps": [
