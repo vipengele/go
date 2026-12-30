@@ -42,5 +42,7 @@ go mod tidy
   (`WithRun` in `export_test.go`), on every platform.
 - `security_darwin_test.go` — the real `security`, on a keychain file each test creates and deletes, never
   the login keychain. These tests must not skip and only macOS runs them; on another system
-  `GOOS=darwin go vet ./...` is the only check they get.
+  `GOOS=darwin go vet ./...` is the only check they get. The `test-keychain` job of
+  `.github/workflows/ci-test.yml` names each of them: add a new test there, or CI does not check that
+  it passed.
 - `example_test.go` — compiled, not run, since it uses the login keychain.
