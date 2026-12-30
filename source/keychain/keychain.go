@@ -114,7 +114,8 @@ func (s *Store) Set(ctx context.Context, service, account, value string) error {
 }
 
 // Get returns the value stored under service and account. The error wraps ErrNotFound when there is
-// none.
+// none. The service and the account are process arguments other accounts can see, so neither may hold
+// anything private, such as an email address: use an opaque name.
 func (s *Store) Get(ctx context.Context, service, account string) (string, error) {
 	if err := s.check(service, account); err != nil {
 		return "", wrap("get", service, err)
@@ -131,7 +132,8 @@ func (s *Store) Get(ctx context.Context, service, account string) (string, error
 }
 
 // Delete removes the value stored under service and account. The error wraps ErrNotFound when there
-// is none.
+// is none. The service and the account are process arguments other accounts can see, so neither may
+// hold anything private, such as an email address: use an opaque name.
 func (s *Store) Delete(ctx context.Context, service, account string) error {
 	if err := s.check(service, account); err != nil {
 		return wrap("delete", service, err)

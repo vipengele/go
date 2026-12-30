@@ -14,6 +14,9 @@ fail with `ErrUnsupported`.
 - **A secret goes to `security` on standard input, never as an argument,** which other accounts of the
   machine could see in the list of processes. `Set` writes one `add-generic-password` line to
   `security -i`.
+- **The service and the account are not secret.** `Get` and `Delete` pass them to `security` as process
+  arguments, which other accounts can see, so neither may hold anything private, such as an email
+  address. An application uses an opaque name.
 - **A value is stored as base64 behind the prefix `base64:`,** so none of its bytes is read as part of a
   command and any string can be stored. `Get` refuses an item without the prefix.
 - **Every part of the line is bounded.** `security -i` reads a line into 4096 bytes and runs the rest of

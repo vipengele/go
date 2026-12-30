@@ -118,8 +118,10 @@ wrote it.
 - `oauth`'s `Client`, `Source` and `Tokens` format as a placeholder, and `Tokens` logs as one through
   `log/slog`; encoding `Tokens` as JSON writes the tokens. No `oauth` error holds a token, a code, a
   verifier, a state or the client secret.
-- A `keychain` error names the service, so a service holds nothing private, and never the secret, the
-  account or anything `security` printed (ADR-0102).
+- A `keychain` error names the service, and never the secret, the account or anything `security`
+  printed. `Get` and `Delete` pass the service and the account as process arguments, which other
+  accounts can see, so neither holds anything private, such as an email address: an application uses an
+  opaque name (ADR-0102).
 - A service definition holds no secret in its environment: every account on the machine can read the file
   (`daemon/service`).
 - Content a redactor cannot judge is refused, not passed on (ADR-0054).

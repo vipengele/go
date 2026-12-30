@@ -20,6 +20,9 @@
 // another program wrote. The package logs nothing. Its errors name the service and the exit status of
 // security, never the secret, the account or anything security printed.
 //
+// Get and Delete pass the service and the account to security as process arguments, which other
+// accounts can see. Neither may hold anything private, such as an email address: use an opaque name.
+//
 // # Limits
 //
 // security reads a command into a buffer of 4096 bytes and runs the rest of a longer line as another
