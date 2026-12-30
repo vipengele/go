@@ -36,6 +36,7 @@ flowchart LR
   httpclient --> resilience
   github --> httpclient
   github --> resilience
+  oauth --> httpclient
   s3[filestore/s3] --> filestore
   s3 --> httpclient
   anthropic[ai/anthropic] --> conv[ai/conversational/core]
@@ -59,6 +60,8 @@ flowchart LR
 | `httpclient` | the client as a chain of **Filter**s | `resilience`, `commons` |
 | `resilience` | retry, circuit breaker, rate limiter, bulkhead, timeout | `commons` |
 | `github` | a client for GitHub's API, as a read client and a write client | `httpclient`, `resilience`, `commons` |
+| `oauth` | sign a person in to a native app through their browser, and renew the tokens | `httpclient`, `commons` |
+| `keychain` | small secrets in the macOS Keychain | none |
 | `postgres` | pools for the pooled and direct endpoints, and forward migrations | none |
 | `filestore`, `filestore/s3` | named files kept current, and their S3 store | `commons`; the store also `filestore`, `httpclient` |
 | `jobs/core` | model, store and waker seams of the jobs group | `commons` |
@@ -89,6 +92,10 @@ it is released with that project (ADR-0089).
   `httpclient` it is given. (ADR-0055, lint for the imports)
 - **Invariant:** `postgres` requires pgx and no sibling, and `filestore/s3` no cloud SDK. (ADRs 0050 and
   0061, lint)
+- **Invariant:** `keychain` uses the standard library only and requires no sibling, and the one program
+  it runs is `/usr/bin/security`, without cgo. (ADR-0102, lint for the imports)
+- **Invariant:** `oauth` imports the standard library, `httpclient` and `commons/clock` only, and knows no
+  provider. (lint for the imports)
 - **Invariant:** `host` requires `commons` and `config` only, never the projects that run under it.
   (ADR-0065, lint)
 - **Invariant:** a library that logs takes the **Redacting logger** of `commons/logging`, never a
@@ -113,6 +120,8 @@ it is released with that project (ADR-0089).
 | GitHub: its releases and its API | `update`, `github` |
 | The operating system's service manager | `daemon/service`, `daemon/systemd` |
 | HTTP, in and out | `httpserver`, `httpclient` |
+| An OAuth provider, and the person's browser on a loopback port | `oauth` |
+| The macOS Keychain | `keychain` |
 | Postgres, S3-compatible stores | `postgres`, `filestore/s3` |
 | Model providers | `ai/anthropic` |
 | An OpenTelemetry collector | `telemetry/core` |

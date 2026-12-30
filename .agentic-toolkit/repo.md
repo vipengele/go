@@ -51,7 +51,9 @@ The path rules (module path, `go` directive, siblings, nothing at the repo root,
   a sibling change no tag carries yet. The release proves tidiness and the guardrails (ADR-0053).
 - `ci-test.yml` has container-backed jobs (`test-supervisor` for `daemon`, `test-postgres` for
   `postgres` and `postgres/telemetry`, `test-s3` for `filestore/s3`). They fail on a skipped test,
-  since a skipped test exits 0. `source/postgres/testdata/compose.yaml` and
+  since a skipped test exits 0. It also has `test-keychain`, which runs `keychain`'s suite on macOS
+  against the real `/usr/bin/security` and likewise fails on a skipped test.
+  `source/postgres/testdata/compose.yaml` and
   `source/filestore/s3/testdata/compose.yaml` are the local recipes for the same containers.
   Coverage is gated separately by `lydite`.
 - `.github/workflows/release-tool.yml` is the reusable workflow tools built on

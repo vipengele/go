@@ -13,9 +13,11 @@ and services that import it, with their privileges and their configuration. The 
 `.github/workflows/release-tool.yml`, the reusable workflow that builds and signs the releases of tools
 built on `update`.
 
-A library opens a port or sends a request only when the application asks it to: `httpserver`, which a
-daemon serves HTTP through, listens; `httpclient`, `github`, `update`, `filestore/s3`, `postgres`,
-`ai/anthropic` and `telemetry/core` connect out.
+A library opens a port, sends a request or starts a process only when the application asks it to:
+`httpserver`, which a daemon serves HTTP through, listens, and `oauth` listens on a free port of
+127.0.0.1 while a sign-in is in progress; `httpclient`, `github`, `update`, `filestore/s3`, `postgres`,
+`oauth`, `ai/anthropic` and `telemetry/core` connect out; `keychain` runs `/usr/bin/security`
+(ADR-0102).
 
 ## What we protect
 
@@ -23,7 +25,8 @@ daemon serves HTTP through, listens; `httpclient`, `github`, `update`, `filestor
 2. A tool's minisign signing key, while `release-tool.yml` holds it (ADR-0089).
 3. The credentials an application hands to a library: GitHub tokens, GitHub App private keys, bearer
    tokens, OAuth client secrets, S3 keys, database URLs, provider API keys and collector headers. With
-   them, the JWTs and installation tokens `github/app` makes from an App's key.
+   them, the JWTs and installation tokens `github/app` makes from an App's key, the access, refresh and
+   ID tokens `oauth` obtains, and the secrets an application stores through `keychain`.
 4. Who a request runs as: the Principal in the security context (ADR-0095).
 5. The personal data and secrets that pass through log records, spans and captured bodies.
 
@@ -55,6 +58,9 @@ wrote it.
 | A request path that skips authentication | `httpserver/auth.go` | with listed paths, only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084); a handler whose `ServerConfigurer` returns an `Unauthenticated` predicate decides alone, on the path as sent, and has to match exactly as it routes (ADR-0067) |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` | `httpserver/requestid.go` | well-formed values only, and only as labels: they never decide access (ADRs 0056 and 0064) |
 | A redirect | `httpclient`, `update/githubauth.go`, `github/internal/rest/redirect.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect`. `github` refuses a redirect off the origin (scheme, host and port) of the request, a caller's own `http.Client` included, and follows none that changes the method; its `Token`, an App's JWT and an installation token are sent to the API origin alone, and a caller's own `Credential` is bound by contract to do the same. A `github` `Download` is the exception: it sends no credential and follows redirects to other hosts, refusing one from https to http. A download and a web page go to hosts other than the API's through the Transport of a `WithHTTPClient` client, which must add no credential |
+| A request to the sign-in's listener, from any program or web page on the machine | `oauth/callback.go` | only a `GET` that holds the random link or, on `/callback`, the random state of this sign-in counts, both compared in constant time; any other is refused and the listener goes on waiting, so it can neither end the sign-in nor slip in a code. There is no `Host` check, since a rebound name knows neither value. The link goes to the browser as a process argument, which other accounts can read, so it holds no part of the authorization request, redirects once, and a second use fails the sign-in. No page repeats anything of the request, and an error code is kept only when RFC 6749 defines it. PKCE is always on, so a stolen code cannot be redeemed without the verifier |
+| An answer of a token or revocation endpoint | `oauth/endpoint.go` | the body is capped at 1 MiB; an access or ID token holding a space or control character, a type other than Bearer or a bad lifetime is refused; an error quotes nothing of it, and an error code is kept only when it is a known one. The default Transport follows no redirect and the form cannot be replayed on a 307 or 308; a `WithTransport` Transport must not log bodies or follow a redirect to another host. An ID token is not verified: the server that receives it verifies it, and a program decides nothing on its claims before that |
+| A service, account, secret or keychain path that goes into a `security` command | `keychain/keychain.go` | the secret is base64 on standard input; the service, account and path are bounded in length and hold no control character, double quote or backslash, so none can add a command (ADR-0102) |
 | A response body | `httpclient`, `github`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does; `github` caps a success body at 32 MiB unless `WithMaxResponseBytes` sets another cap, and reads at most 64 KiB of an error body; a `Download` is capped by the `MaxBytes` the caller has to give |
 | A file name from a bucket | `filestore/disk.go` | the disk copy is named by a hash, so the name never becomes a path (ADR-0061) |
 | Names and values in a service definition | `daemon/service` | validated, then escaped for systemd or launchd; programs start from an argument list, never a shell |
@@ -66,7 +72,7 @@ wrote it.
 | Data | In logs and telemetry |
 |---|---|
 | Opaque internal IDs | allowed |
-| Request URLs, query included | allowed: they carry nothing private, as said below. Exception: the signed URL a download is redirected to |
+| Request URLs, query included | allowed: they carry nothing private, as said below. Exceptions: the signed URL a download is redirected to, and the URLs of an OAuth sign-in |
 | Credentials, session tokens, reset tokens | never |
 | Contact details, email addresses included | never |
 | Whole request or user objects | only when redacted |
@@ -77,7 +83,13 @@ wrote it.
   error, served on `/status` and exported in a span as it is, and no library strips, masks or withholds
   any part of it, except the signed URL a download is redirected to. Whoever puts private data in a URL
   has the defect, and the fix is to send that data in a header or a body. A URL that shows up in a log,
-  an error or a span is not a finding, except that signed URL.
+  an error or a span is not a finding, except that signed URL and the URLs of an OAuth sign-in.
+- The protocol puts private values in the URLs of an OAuth sign-in: the authorization URL carries the
+  state and the PKCE challenge, and the callback URL the state and the authorization code. The link
+  `oauth` gives the function that opens the browser is private too, until it is used. `oauth` writes no
+  log record, puts none of the state or the code in an error, and discards its listener's server log.
+  Its pages are sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The error of the
+  application's function that opens the browser is wrapped as it is.
 - That covers the URLs of HTTP requests, sent and received. A connection string, such as a database URL or
   a telemetry collector's endpoint, holds a credential by design and stays a secret. So does the signed URL
   GitHub redirects a download to: `github`'s `Download` writes no log record, and its errors name each URL
@@ -97,10 +109,15 @@ wrote it.
 - Redaction is the backstop, not permission: an execution context property holds no secret or personal
   data (ADR-0056), and a Principal ID is an opaque identifier, not a name or an email (ADR-0095).
 - Credentials are options or come from the environment, never a field of a `Config`, a record or an
-  error: `filestore/s3` (ADR-0061), `telemetry/core` (ADR-0052). `postgres` errors name the role, never the
+  error: `filestore/s3` (ADR-0061), `telemetry/core` (ADR-0052), `oauth`'s client secret. `postgres` errors name the role, never the
   URL (ADR-0050).
 - An `ai` error carries no prompt or response text (ADR-0055).
 - A credential never travels in a daemon's status URL (ADR-0092).
+- `oauth`'s `Client`, `Source` and `Tokens` format as a placeholder, and `Tokens` logs as one through
+  `log/slog`; encoding `Tokens` as JSON writes the tokens. No `oauth` error holds a token, a code, a
+  verifier, a state or the client secret.
+- A `keychain` error names the service, so a service holds nothing private, and never the secret, the
+  account or anything `security` printed (ADR-0102).
 - A service definition holds no secret in its environment: every account on the machine can read the file
   (`daemon/service`).
 - Content a redactor cannot judge is refused, not passed on (ADR-0054).
@@ -130,6 +147,9 @@ wrote it.
     `depguard` in `github/.golangci.yml` and `github/deps_test.go`.
   - Narrowing an installation token never silently widens it: an empty list of repositories or map of
     permissions is refused, not sent as everything the installation has (`github/app/installation.go`).
+- **Signing a person in**: `oauth`, the authorization code grant with PKCE on 127.0.0.1.
+- **Storing a secret on macOS**: `keychain` (ADR-0102). It keeps the secret from other accounts, not
+  from the user's other programs.
 - **Files**: `cli/state` writes atomically with mode 0600; `cli/spec/paths` creates directories with 0700.
 - **Signatures**: `update/internal/minisign`.
 
@@ -142,6 +162,7 @@ wrote it.
 | An install that trusts a compromised signing key accepts its releases until it updates | a compiled-in key list cannot be revoked faster than the tool updates (ADR-0024) | a release signed by the successor key drops the compromised one |
 | The watermark does not stop a downgrade by someone who can write the state directory | it guards against mistakes and stale updates (ADR-0027) | nothing relies on it as a security control |
 | An account that controls an unprivileged service can mark a confirmed update pending again while its backup is on disk, and an operator who then runs `update-rollback` brings the build before it back | the account can also keep an update from ever being confirmed, so a record of root's own would not prevent it (ADR-0100) | the command puts back only `<ServiceBinary>.old`, takes no path from the record, and runs only on an operator's word |
+| Any program the user runs can read a secret `keychain` stored, with no prompt | the item is created by `/usr/bin/security`, so an application without an Apple team still reads it after an update; the Keychain API needs cgo and ties the item to one build (ADR-0102) | the secret is kept from other accounts and is never a process argument, and the package documentation says who can read it |
 | A tool's signing key is a stored secret | minisign has no keyless mode (ADR-0024) | it is a secret of a protected environment, read only by the `build` job, which runs under `contents: read` (ADR-0089) |
 | A server reachable beyond loopback without TLS only logs a warning | it may sit behind a proxy that ends TLS (ADR-0084) | the warning stays |
 | Comparing a bearer token reveals the length of the expected one | the length is configuration, not a secret (ADR-0084) | the comparison reveals no content |
