@@ -3592,9 +3592,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:ci-secrets",
+      "check_reason": "The secret being unset is a setting nothing in the tree enforces, and setting it is a documented use",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": "no-repro",
       "evidence": [
         ".github/workflows/toleo.yml:17-19",
@@ -3624,7 +3625,7 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "introduced",
-      "outcome": "dismissed",
+      "outcome": "unfixed",
       "pass": 5,
       "path": ".github/workflows/toleo.yml",
       "reachable_by": null,
@@ -3700,13 +3701,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "05a585073af9e59d38880370410d7153252d293e",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-30T12:07:33Z",
-    "step": "check"
-  },
+  "open": null,
   "phase": "pr",
   "steps": [
     {
@@ -3833,6 +3828,21 @@
       "recorded": "2026-12-30T12:07:30Z",
       "step": "pass",
       "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "b1382f19fc94"
+      ],
+      "head_after": "05a585073af9e59d38880370410d7153252d293e",
+      "head_before": "05a585073af9e59d38880370410d7153252d293e",
+      "pass": 5,
+      "recorded": "2026-12-30T12:08:04Z",
+      "step": "check",
+      "unfixed": [
+        "b1382f19fc94"
+      ],
       "warnings": []
     }
   ],
