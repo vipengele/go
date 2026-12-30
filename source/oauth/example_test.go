@@ -84,7 +84,12 @@ func ExampleClient_TokenSource() {
 	defer cancel()
 
 	// Without this, a program that exits during a renewal can lose the new refresh token.
-	defer func() { _ = source.Stop(ctx) }()
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer stopCancel()
+
+		_ = source.Stop(stopCtx)
+	}()
 
 	auth, err := httpclient.OAuth2(source)
 	if err != nil {

@@ -173,7 +173,8 @@ func (s *Source) Token(ctx context.Context) (httpclient.Token, error) {
 
 // Stop makes every later Token fail without calling the endpoint, and waits for a call already running,
 // its callbacks included, so the program does not exit before a new refresh token is stored. It returns
-// ctx's error when ctx ends first; the Source is stopped all the same. It can be called again.
+// ctx's error when ctx ends first; the Source is stopped all the same. It can be called again. Give it
+// a context of its own, not that of a request, long enough for a renewal and its callbacks.
 func (s *Source) Stop(ctx context.Context) error {
 	s.stopOnce.Do(func() { close(s.stopped) })
 
