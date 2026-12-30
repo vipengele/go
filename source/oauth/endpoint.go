@@ -176,12 +176,16 @@ func (c *Client) post(ctx context.Context, endpoint string, form url.Values) (in
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 
 	switch {
+	// A read that ctx ended is that of ctx, whatever the status.
+	case err != nil && ctx.Err() != nil:
+		return 0, nil, failed(resp.StatusCode, fixedCause(ctx, err, "the response body could not be read"))
 	case refused:
 		var answer struct {
 			Error string `json:"error"`
 		}
 
-		// A body that cannot be read or decoded leaves the code empty; the status alone is a refusal.
+		// While ctx lasts, a body that cannot be read or decoded leaves the code empty; the status alone
+		// is a refusal.
 		_ = json.Unmarshal(body, &answer)
 
 		return 0, nil, &httpclient.TokenRefusedError{

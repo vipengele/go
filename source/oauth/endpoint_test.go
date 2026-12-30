@@ -175,6 +175,49 @@ func TestARequestEndedWithACauseMatchesItsContext(t *testing.T) {
 	}
 }
 
+// cancelOnAnswer cancels a context once the status and headers of an answer have arrived.
+type cancelOnAnswer context.CancelFunc
+
+func (cancel cancelOnAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	cancel()
+
+	return resp, err
+}
+
+func TestARefusalWhoseBodyTheContextEndsIsNotARefusal(t *testing.T) {
+	p := newProvider(t)
+	p.setAnswer(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+
+	assertEnded := func(what string, err error) {
+		t.Helper()
+
+		var endpoint *httpclient.TokenEndpointError
+		if !errors.As(err, &endpoint) || endpoint.StatusCode != http.StatusBadRequest || !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(testContext(t))
+	defer cancel()
+
+	_, err := p.client(t, oauth.WithTransport(cancelOnAnswer(cancel))).Refresh(ctx, refreshToken)
+	assertEnded("Refresh", err)
+
+	ctx, cancel = context.WithCancel(testContext(t))
+	defer cancel()
+
+	source := newSource(t, p.client(t, oauth.WithTransport(cancelOnAnswer(cancel))),
+		oauth.WithOnRefused(func(context.Context, *httpclient.TokenRefusedError) { t.Error("there is no refusal") }))
+
+	_, err = source.Token(ctx)
+	assertEnded("Token", err)
+}
+
 func TestRevoke(t *testing.T) {
 	p := newProvider(t)
 	c := p.client(t)
