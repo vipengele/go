@@ -3,9 +3,12 @@ package oauth_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -23,11 +26,14 @@ func TestSignInReturnsTheTokens(t *testing.T) {
 
 	var link, page string
 
-	got, err := c.SignIn(testContext(t), func(_ context.Context, l string) error {
+	got, err := c.SignIn(testContext(t), func(_ context.Context, pageURL string) error {
 		var err error
 
-		link = l
-		_, page, err = get(l, true)
+		if link, err = linkIn(pageURL); err != nil {
+			return err
+		}
+
+		_, page, err = get(link, true)
 
 		return err
 	})
@@ -62,14 +68,90 @@ func TestSignInReturnsTheTokens(t *testing.T) {
 		t.Errorf("the redirect URI is %q", authorize.Get("redirect_uri"))
 	}
 
-	// The link becomes an argument of the program that opens the browser.
-	for _, name := range []string{"state", "code_challenge"} {
-		if strings.Contains(link, authorize.Get(name)) {
-			t.Errorf("the link holds the %s", name)
+	checkClosed(t, link)
+}
+
+// What open is given becomes a process argument, which other accounts can read. One that found the link
+// there could use it before the browser does and sign in with an account of its own.
+func TestSignInKeepsTheLinkOutOfWhatOpenIsGiven(t *testing.T) {
+	// The name holds what a URL has to escape.
+	temp := filepath.Join(t.TempDir(), "a b#c%41+é")
+	if err := os.Mkdir(temp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+
+	p := newProvider(t)
+
+	var given, link, file string
+
+	_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, pageURL string) error {
+		var err error
+
+		given = pageURL
+
+		if file, err = pageFile(pageURL); err != nil {
+			return err
+		}
+
+		if link, err = linkIn(pageURL); err != nil {
+			return err
+		}
+
+		for path, want := range map[string]fs.FileMode{file: 0o600, filepath.Dir(file): 0o700} {
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+
+			// Windows has no such modes.
+			if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != want {
+				t.Errorf("%s has mode %o, want %o", path, got, want)
+			}
+		}
+
+		return browse(ctx, pageURL)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if filepath.Dir(filepath.Dir(file)) != temp || filepath.Ext(file) != ".html" {
+		t.Errorf("the page is %q, want an .html file in a directory of its own under %q", file, temp)
+	}
+
+	authorize := p.authorization()
+	for name, private := range map[string]string{
+		"random part of the link": link[strings.LastIndex(link, "/")+1:],
+		"address of the listener": hostOf(link),
+		"state":                   authorize.Get("state"),
+		"challenge":               authorize.Get("code_challenge"),
+	} {
+		if private == "" || strings.Contains(given, private) {
+			t.Errorf("open was given %q, which holds the %s %q", given, name, private)
 		}
 	}
 
-	checkClosed(t, link)
+	if left, err := os.ReadDir(temp); err != nil || len(left) != 0 {
+		t.Errorf("the sign-in left %v behind, %v", left, err)
+	}
+}
+
+func TestSignInEndsWhenThePageCannotBeWritten(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("TMPDIR", missing)
+	t.Setenv("TMP", missing)
+
+	_, err := newProvider(t).client(t).SignIn(testContext(t), func(context.Context, string) error {
+		t.Error("open was called")
+
+		return nil
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("SignIn: %v", err)
+	}
 }
 
 func TestSignInWithoutASecretSendsNone(t *testing.T) {
@@ -142,7 +224,12 @@ func TestSignInRefusesWhatIsNotItsCallback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newProvider(t)
 
-			_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, link string) error {
+			_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, pageURL string) error {
+				link, err := linkIn(pageURL)
+				if err != nil {
+					return err
+				}
+
 				resp, _, err := get(link, false)
 				if err != nil {
 					return err
@@ -169,7 +256,9 @@ func TestSignInRefusesWhatIsNotItsCallback(t *testing.T) {
 					t.Errorf("status %d, want %d", refused.StatusCode, tc.status)
 				}
 
-				return browse(ctx, authorizationURL.String())
+				_, _, err = get(authorizationURL.String(), true)
+
+				return err
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -185,8 +274,8 @@ func TestSignInRefusesWhatIsNotItsCallback(t *testing.T) {
 func TestSignInRefusesASecondCallback(t *testing.T) {
 	p := newProvider(t)
 
-	_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, link string) error {
-		if err := browse(ctx, link); err != nil {
+	_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, pageURL string) error {
+		if err := browse(ctx, pageURL); err != nil {
 			return err
 		}
 
@@ -233,8 +322,8 @@ func TestSignInEndsWithTheAnswerOfTheProvider(t *testing.T) {
 
 			var state string
 
-			_, err := p.client(t).SignIn(testContext(t), func(_ context.Context, link string) error {
-				authorize, err := authorizeAt(link)
+			_, err := p.client(t).SignIn(testContext(t), func(_ context.Context, pageURL string) error {
+				authorize, err := authorizeAt(pageURL)
 				if err != nil {
 					return err
 				}
@@ -268,12 +357,12 @@ func TestSignInEndsWithTheAnswerOfTheProvider(t *testing.T) {
 func TestSignInFailsWhenTheLinkIsUsedTwice(t *testing.T) {
 	p := newProvider(t)
 
-	_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, link string) error {
-		if _, err := authorizeAt(link); err != nil {
+	_, err := p.client(t).SignIn(testContext(t), func(ctx context.Context, pageURL string) error {
+		if _, err := authorizeAt(pageURL); err != nil {
 			return err
 		}
 
-		return browse(ctx, link)
+		return browse(ctx, pageURL)
 	})
 	if err == nil || !strings.Contains(err.Error(), "used twice") {
 		t.Errorf("SignIn: %v", err)
@@ -293,12 +382,15 @@ func TestSignInEndsWithItsContext(t *testing.T) {
 		idle net.Conn
 	)
 
-	_, err := p.client(t).SignIn(ctx, func(ctx context.Context, l string) error {
-		link = l
+	_, err := p.client(t).SignIn(ctx, func(ctx context.Context, pageURL string) error {
+		var err error
+
+		if link, err = linkIn(pageURL); err != nil {
+			return err
+		}
 
 		// A browser opens connections ahead of need and leaves them silent.
-		var err error
-		idle, err = (&net.Dialer{}).DialContext(ctx, "tcp", hostOf(l))
+		idle, err = (&net.Dialer{}).DialContext(ctx, "tcp", hostOf(link))
 
 		cancel()
 
@@ -306,6 +398,10 @@ func TestSignInEndsWithItsContext(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("SignIn: %v", err)
+	}
+
+	if idle == nil {
+		t.Fatal("no connection was opened")
 	}
 
 	defer func() { _ = idle.Close() }()
@@ -337,8 +433,12 @@ func TestSignInEndsWhenTheBrowserCannotBeOpened(t *testing.T) {
 
 	var link string
 
-	_, err := newProvider(t).client(t).SignIn(testContext(t), func(_ context.Context, l string) error {
-		link = l
+	_, err := newProvider(t).client(t).SignIn(testContext(t), func(_ context.Context, pageURL string) error {
+		var err error
+
+		if link, err = linkIn(pageURL); err != nil {
+			return err
+		}
 
 		return errOpen
 	})

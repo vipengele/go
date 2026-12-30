@@ -18,7 +18,8 @@ go mod tidy
 ## Structure
 
 - `oauth.go` — `Config`, `New`, the options and `Tokens`.
-- `signin.go` — `Client.SignIn`: the listener, the authorization request and the exchange of the code.
+- `signin.go` — `Client.SignIn`: the listener, the page that leads to it, the authorization request and
+  the exchange of the code.
 - `callback.go` — `callbackHandler`, all that the listener answers.
 - `endpoint.go` — `Refresh`, `Revoke` and `post`, the one place that sends a request.
 - `source.go` — `Source`, the `httpclient.TokenSource` over a refresh token.
@@ -26,15 +27,16 @@ go mod tidy
 
 ## Rules
 
-- No token, code, verifier, state or client secret reaches an error, a log record or a process
+- No token, code, verifier, state, sign-in link or client secret reaches an error, a log record or a process
   argument. The errors of `net/http`, `net/url` and `encoding/json` can quote a request or a response,
   so none is wrapped: `post` uses `fixedCause` or a constant text. An error code from outside passes
   through `tokenErrorCode` or `authorizationErrorCode`.
 - The client secret is an option, never a field of `Config` (`docs/THREAT_MODEL.md`).
-- The function that opens the browser gets a link to the listener, not the authorization URL: the link
-  ends up in the arguments of a process, which other accounts can read, and with the state and the
-  challenge they could complete the sign-in with an account of their own. So the link works once, and
-  a second use fails the sign-in.
+- The function that opens the browser gets the file URL of a page, neither the link to the listener nor
+  the authorization URL: what it gets ends up in the arguments of a process, which other accounts can
+  read, and whoever uses the link or the authorization URL first can complete the sign-in with an account
+  of their own. The link is only in the page, a 0600 file in a 0700 directory that `SignIn` removes. That
+  the link works once is no substitute: it does not stop a first user who is quicker than the browser.
 - A request without the state never ends the sign-in, or any web page could end it. There is no check
   of the `Host` header, since a request counts only when it knows the state or the link.
 - The listener is ended with `Close`, not `Shutdown`, which waits for connections a browser opened

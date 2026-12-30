@@ -10,11 +10,14 @@
 // # The sign-in
 //
 // SignIn listens on a free port of 127.0.0.1, and the redirect URI is http://127.0.0.1:<port>/callback.
-// The provider has to accept that address with any port, as RFC 8252 asks. The function that opens the
-// browser is given a link to the listener, which works once and redirects to the provider. A program
-// that opens a browser passes the link as a process argument, which other accounts of the machine can
-// read, so the link holds no part of the authorization request. A second use of it fails the sign-in,
-// because somebody else has then read the request.
+// The provider has to accept that address with any port, as RFC 8252 asks. The browser
+// gets there through a link to the listener, which works once and redirects to the provider. Whoever
+// uses the link first can complete the sign-in with an account of their own, so it is kept from the other
+// accounts of the machine: SignIn writes it into an HTML page with mode 0600, in a temporary directory
+// with mode 0700, and removes both when it returns. The function that opens the browser is given the file
+// URL of that page, because a program passes it on as a process argument, which other accounts can read.
+// On Windows the permissions are those the temporary directory hands down, which is the user's own by
+// default. A second use of the link during the sign-in fails it.
 //
 // The listener answers one callback carrying the state of this sign-in. It refuses every other request
 // and goes on waiting, so a web page or a program without the state can neither end the sign-in nor
@@ -38,5 +41,6 @@
 // # Secrets
 //
 // No error holds a token, a code, a verifier, a state or the client secret, and none quotes what an
-// endpoint or a callback sent. The package writes no log record and starts no process.
+// endpoint or a callback sent. The package writes no log record and starts no process. The one
+// file it writes is the page of a sign-in, which holds the link and no other secret.
 package oauth

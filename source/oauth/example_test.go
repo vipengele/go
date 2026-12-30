@@ -32,8 +32,9 @@ func ExampleClient_SignIn() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	tokens, err := client.SignIn(ctx, func(ctx context.Context, url string) error {
-		return exec.CommandContext(ctx, "/usr/bin/open", url).Run()
+	tokens, err := client.SignIn(ctx, func(ctx context.Context, pageURL string) error {
+		// The page is a file, which macOS opens with the application registered for .html files.
+		return exec.CommandContext(ctx, "/usr/bin/open", pageURL).Run()
 	})
 
 	var denied *oauth.AuthorizationError

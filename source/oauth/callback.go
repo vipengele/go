@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// linkPath is followed by the random part of the link the browser opens.
+	// linkPath is followed by the random part of the link the page of SignIn sends the browser to.
 	linkPath = "/start/"
 
 	// callbackPath is where the provider sends the browser back to.
@@ -57,8 +57,11 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// start sends the browser to the provider, once. Whoever used the link first has read the state and the
-// challenge and could complete the sign-in with an account of their own, so a second use ends it.
+// start sends the browser to the provider, once. Whoever uses the link reads the state and the challenge
+// and can complete the sign-in with an account of their own. What keeps the link from others is the file
+// it is in: refusing a second use does not, since a first user who is quick has completed the sign-in
+// before the person's browser arrives. A second use still ends a sign-in in progress, because the two
+// users may differ.
 func (h *callbackHandler) start(w http.ResponseWriter, r *http.Request) {
 	if h.opened.CompareAndSwap(false, true) {
 		http.Redirect(w, r, h.authorizationURL, http.StatusFound)

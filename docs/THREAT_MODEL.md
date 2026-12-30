@@ -58,7 +58,7 @@ wrote it.
 | A request path that skips authentication | `httpserver/auth.go` | with listed paths, only a canonical path can match, so no escape or `..` reaches a protected handler (ADR-0084); a handler whose `ServerConfigurer` returns an `Unauthenticated` predicate decides alone, on the path as sent, and has to match exactly as it routes (ADR-0067) |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` | `httpserver/requestid.go` | well-formed values only, and only as labels: they never decide access (ADRs 0056 and 0064) |
 | A redirect | `httpclient`, `update/githubauth.go`, `github/internal/rest/redirect.go` | credentials are removed when it leaves the authority; the GitHub token is sent to the API host only (ADR-0085). A caller's own redirect rule in `httpclient` (`NewEngineWithRedirects`, or a `NewClientEngine` client's `CheckRedirect`) replaces the default one whole, its removal of credentials included, unless that rule ends by calling `RedirectPolicy.CheckRedirect`. `github` refuses a redirect off the origin (scheme, host and port) of the request, a caller's own `http.Client` included, and follows none that changes the method; its `Token`, an App's JWT and an installation token are sent to the API origin alone, and a caller's own `Credential` is bound by contract to do the same. A `github` `Download` is the exception: it sends no credential and follows redirects to other hosts, refusing one from https to http. A download and a web page go to hosts other than the API's through the Transport of a `WithHTTPClient` client, which must add no credential |
-| A request to the sign-in's listener, from any program or web page on the machine | `oauth/callback.go` | only a `GET` that holds the random link or, on `/callback`, the random state of this sign-in counts, both compared in constant time; any other is refused and the listener goes on waiting, so it can neither end the sign-in nor slip in a code. There is no `Host` check, since a rebound name knows neither value. The link goes to the browser as a process argument, which other accounts can read, so it holds no part of the authorization request, redirects once, and a second use fails the sign-in. No page repeats anything of the request, and an error code is kept only when RFC 6749 defines it. PKCE is always on, so a stolen code cannot be redeemed without the verifier |
+| A request to the sign-in's listener, from any program or web page on the machine | `oauth/callback.go` | only a `GET` that holds the random link or, on `/callback`, the random state of this sign-in counts, both compared in constant time; any other is refused and the listener goes on waiting, so it can neither end the sign-in nor slip in a code. There is no `Host` check, since a rebound name knows neither value. Whoever uses the link first can complete the sign-in with an account of their own, so it is kept from other accounts: `oauth/signin.go` writes it into a page with mode 0600 in a temporary directory with mode 0700, removed when the sign-in ends, and only the file URL of that page is a process argument, which other accounts can read. The link redirects once, and a second use fails the sign-in. No page repeats anything of the request, and an error code is kept only when RFC 6749 defines it. PKCE is always on, so a stolen code cannot be redeemed without the verifier |
 | An answer of a token or revocation endpoint | `oauth/endpoint.go` | the body is capped at 1 MiB; an access or ID token holding a space or control character, a type other than Bearer or a bad lifetime is refused; an error quotes nothing of it, and an error code is kept only when it is a known one. The default Transport follows no redirect and the form cannot be replayed on a 307 or 308; a `WithTransport` Transport must not log bodies or follow a redirect to another host. An ID token is not verified: the server that receives it verifies it, and a program decides nothing on its claims before that |
 | A service, account, secret or keychain path that goes into a `security` command | `keychain/keychain.go` | the secret is base64 on standard input; the service, account and path are bounded in length and hold no control character, double quote or backslash, so none can add a command (ADR-0102) |
 | A response body | `httpclient`, `github`, `update`, `ai/anthropic` | its size is capped; `httpclient` leaves the body to the caller in `RoundTrip`, so an adapter that uses it sets its own cap, as `ai/anthropic` does; `github` caps a success body at 32 MiB unless `WithMaxResponseBytes` sets another cap, and reads at most 64 KiB of an error body; a `Download` is capped by the `MaxBytes` the caller has to give |
@@ -86,10 +86,12 @@ wrote it.
   an error or a span is not a finding, except that signed URL and the URLs of an OAuth sign-in.
 - The protocol puts private values in the URLs of an OAuth sign-in: the authorization URL carries the
   state and the PKCE challenge, and the callback URL the state and the authorization code. The link
-  `oauth` gives the function that opens the browser is private too, until it is used. `oauth` writes no
-  log record, puts none of the state or the code in an error, and discards its listener's server log.
-  Its pages are sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The error of the
-  application's function that opens the browser is wrapped as it is.
+  to `oauth`'s listener is private too, until the sign-in ends: it is only in the page `oauth` writes for
+  the browser, and the file URL of that page, which the function that opens the browser is given, holds
+  nothing private. `oauth` writes no log record, puts none of the state or the code in an error, and
+  discards its listener's server log. The pages its listener sends carry `Cache-Control: no-store` and
+  `Referrer-Policy: no-referrer`. The error of the application's function that opens the browser is
+  wrapped as it is.
 - That covers the URLs of HTTP requests, sent and received. A connection string, such as a database URL or
   a telemetry collector's endpoint, holds a credential by design and stays a secret. So does the signed URL
   GitHub redirects a download to: `github`'s `Download` writes no log record, and its errors name each URL
@@ -151,6 +153,7 @@ wrote it.
 - **Storing a secret on macOS**: `keychain` (ADR-0102). It keeps the secret from other accounts, not
   from the user's other programs.
 - **Files**: `cli/state` writes atomically with mode 0600; `cli/spec/paths` creates directories with 0700.
+  `oauth` writes the page of a sign-in with 0600 in a directory with 0700.
 - **Signatures**: `update/internal/minisign`.
 
 ## Accepted risks

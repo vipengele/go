@@ -6,26 +6,33 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
 // SignIn signs a person in through their browser and returns the Tokens. It waits for them until ctx
 // ends, so give it a context the person can cancel or one with a deadline. When it returns, nothing
-// listens any more.
+// listens any more and the page it wrote is removed.
 //
-// open is given the URL to open. It returns once the browser has been asked, without waiting for the
-// browser to exit, and when ctx ends; an error it returns ends the sign-in. The URL works once (see the
-// package documentation), so open does not fetch it itself.
+// open is given the file URL of an HTML page, which sends the browser on to the sign-in. It returns once
+// the browser has been asked, without waiting for the browser to exit, and when ctx ends; an error it
+// returns ends the sign-in. The page is in a new directory under os.TempDir that only this account can
+// enter, so the browser has to run as this account and be able to read a file there, which one confined
+// to a sandbox may not. A command that opens files, such as open on macOS, picks the application
+// registered for .html files, which may not be the browser. The page works once (see the package
+// documentation), so open does not follow it itself.
 //
 // An authorization that was denied is an *AuthorizationError. A failed exchange of the code is a
 // *httpclient.TokenRefusedError or a *httpclient.TokenEndpointError. When ctx ends first, the error
 // matches its Err.
-func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, url string) error) (Tokens, error) {
+func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, pageURL string) error) (Tokens, error) {
 	if open == nil {
 		return Tokens{}, &ConfigError{Field: "open", Reason: "is nil"}
 	}
@@ -44,7 +51,15 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, url 
 	h := &callbackHandler{link: randomText(), state: randomText(), result: make(chan callbackResult, 1)}
 	h.authorizationURL = c.authorizationURL(redirectURI, h.state, verifier)
 
-	code, err := h.wait(ctx, listener, func() error { return open(ctx, origin+linkPath+h.link) })
+	pageURL, remove, err := writeLinkPage(origin + linkPath + h.link)
+	if err != nil {
+		_ = listener.Close()
+
+		return Tokens{}, fmt.Errorf("oauth: write the page that opens the sign-in: %w", err)
+	}
+	defer remove()
+
+	code, err := h.wait(ctx, listener, func() error { return open(ctx, pageURL) })
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -60,6 +75,50 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, url 
 	}
 
 	return t, nil
+}
+
+// writeLinkPage writes an HTML page that sends the browser to link, and returns its file URL and the
+// function that removes it. The URL becomes a process argument, which other accounts can read, so the
+// link is only in the file, which they cannot.
+func writeLinkPage(link string) (fileURL string, remove func(), err error) {
+	var body strings.Builder
+
+	err = template.Must(template.New("").Parse(`<!doctype html><html lang="en"><meta charset="utf-8">`+
+		`<meta http-equiv="refresh" content="0;url={{.}}"><title>Sign-in</title><p>Opening the sign-in.</p></html>
+`)).Execute(&body, link)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// A file URL has no relative form, and TMPDIR may be relative.
+	parent, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", nil, err
+	}
+
+	// MkdirTemp creates the directory with mode 0700.
+	dir, err := os.MkdirTemp(parent, "sign-in-")
+	if err != nil {
+		return "", nil, err
+	}
+
+	// A page left behind leads nowhere, since the listener is closed by then.
+	remove = func() { _ = os.RemoveAll(dir) }
+
+	file := filepath.Join(dir, "sign-in.html")
+	if err := os.WriteFile(file, []byte(body.String()), 0o600); err != nil {
+		remove()
+
+		return "", nil, err
+	}
+
+	path := filepath.ToSlash(file)
+	if !strings.HasPrefix(path, "/") {
+		// A Windows path starts with its drive letter.
+		path = "/" + path
+	}
+
+	return (&url.URL{Scheme: "file", Path: path}).String(), remove, nil
 }
 
 // wait serves h on listener, calls open and returns the code of the callback. It closes listener and
