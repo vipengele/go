@@ -173,8 +173,12 @@ func checkEndpoint(field, raw string) error {
 	return nil
 }
 
-// Tokens are what the provider issued. Formatting them, or logging them with log/slog as an attribute,
-// writes a placeholder; encoding them as JSON writes the tokens.
+// Tokens are what the provider issued.
+//
+// Formatting or marshalling Tokens, alone or in an exported field, writes a placeholder in their place,
+// so a program that stores a token reads its field and does not persist the struct as JSON. The tokens
+// are written where the standard library does not call the methods of a value: Tokens in an unexported
+// field of a struct that is formatted or logged, and ones formatted with %p.
 type Tokens struct {
 	// AccessToken is the bearer credential for the provider's APIs.
 	AccessToken string
@@ -195,3 +199,7 @@ func (Tokens) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
 
 // LogValue returns a placeholder.
 func (Tokens) LogValue() slog.Value { return slog.StringValue(redacted) }
+
+// MarshalText returns a placeholder, which JSON writes, as do the handlers of log/slog for Tokens in a
+// field.
+func (Tokens) MarshalText() ([]byte, error) { return []byte(redacted), nil }

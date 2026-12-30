@@ -240,10 +240,11 @@ func TestFormattingHoldsNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tokens := oauth.Tokens{AccessToken: accessToken, RefreshToken: refreshToken}
+	tokens := oauth.Tokens{AccessToken: accessToken, RefreshToken: refreshToken, IDToken: "s3cret-id"}
 
 	var logged strings.Builder
-	slog.New(slog.NewJSONHandler(&logged, nil)).Info("m", "tokens", tokens, "client", c, "source", source)
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("m", "tokens", tokens, "client", c, "source", source,
+		"session", struct{ Tokens oauth.Tokens }{tokens})
 
 	text := logged.String() + fmt.Sprintf("%v %+v %#v %v %+v %#v %v %+v %#v",
 		tokens, tokens, &tokens, c, c, c, source, source, source)

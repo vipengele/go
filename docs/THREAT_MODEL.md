@@ -116,8 +116,9 @@ wrote it.
 - An `ai` error carries no prompt or response text (ADR-0055).
 - A credential never travels in a daemon's status URL (ADR-0092).
 - `oauth`'s `Client`, `Source` and `Tokens` format as a placeholder, and `Tokens` logs as one through
-  `log/slog`; encoding `Tokens` as JSON writes the tokens. No `oauth` error holds a token, a code, a
-  verifier, a state or the client secret.
+  `log/slog`. Encoding `Tokens` writes a placeholder, so a program that stores a token reads its field
+  and does not persist the struct as JSON. No `oauth` error holds a token, a code, a verifier, a state
+  or the client secret.
 - A `keychain` error names the service, and never the secret, the account or anything `security`
   printed. `Get` and `Delete` pass the service and the account as process arguments, which other
   accounts can see, so neither holds anything private, such as an email address: an application uses an
