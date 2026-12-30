@@ -72,7 +72,13 @@ type fixedError struct {
 	ended   error
 }
 
-func fixedCause(err error, text string) error {
+// fixedCause returns a fixedError for err, the error of a send under ctx.
+func fixedCause(ctx context.Context, err error, text string) error {
+	// net/http fails a send with the cause of ctx alone, which need not match ctx.Err().
+	if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
+		err = ctx.Err()
+	}
+
 	fixed := &fixedError{text: text}
 
 	var t interface{ Timeout() bool }

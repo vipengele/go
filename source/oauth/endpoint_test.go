@@ -155,6 +155,26 @@ func TestAnEndpointOutOfReachIsNotARefusal(t *testing.T) {
 	checkClean(t, err, p.secrets())
 }
 
+func TestARequestEndedWithACauseMatchesItsContext(t *testing.T) {
+	p := newProvider(t)
+	ctx, cancel := context.WithCancelCause(testContext(t))
+	answered := make(chan struct{})
+
+	p.setAnswer(func(http.ResponseWriter, *http.Request) {
+		cancel(errors.New("the person closed the window"))
+		<-answered
+	})
+	// Cleanups run last first, so this frees the handler before the provider's server closes.
+	t.Cleanup(func() { close(answered) })
+
+	_, err := p.client(t).Refresh(ctx, refreshToken)
+
+	var endpoint *httpclient.TokenEndpointError
+	if !errors.As(err, &endpoint) || !errors.Is(err, context.Canceled) {
+		t.Errorf("Refresh: %v", err)
+	}
+}
+
 func TestRevoke(t *testing.T) {
 	p := newProvider(t)
 	c := p.client(t)

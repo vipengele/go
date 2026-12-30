@@ -157,7 +157,7 @@ func (c *Client) post(ctx context.Context, endpoint string, form url.Values) (in
 
 	resp, err := c.transport.RoundTrip(req)
 	if err != nil {
-		return 0, nil, failed(0, fixedCause(err, "the request failed"))
+		return 0, nil, failed(0, fixedCause(ctx, err, "the request failed"))
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -182,7 +182,7 @@ func (c *Client) post(ctx context.Context, endpoint string, form url.Values) (in
 			Endpoint: endpoint, StatusCode: resp.StatusCode, Code: tokenErrorCode(answer.Error),
 		}
 	case err != nil:
-		return 0, nil, failed(resp.StatusCode, fixedCause(err, "the response body could not be read"))
+		return 0, nil, failed(resp.StatusCode, fixedCause(ctx, err, "the response body could not be read"))
 	case len(body) > maxResponseBytes:
 		return 0, nil, failed(resp.StatusCode, &httpclient.ResponseTooLargeError{Limit: maxResponseBytes})
 	}
