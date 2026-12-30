@@ -3,6 +3,7 @@ package oauth_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -322,6 +323,39 @@ func TestSignInEndsWithItsContext(t *testing.T) {
 		}
 
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestSignInClosesASilentConnectionAndGoesOn(t *testing.T) {
+	c := newProvider(t).client(t)
+	oauth.SetCallbackConnTimeout(c, 500*time.Millisecond)
+
+	_, err := c.SignIn(testContext(t), func(ctx context.Context, authorizationURL string) error {
+		authorize, err := parametersOf(authorizationURL)
+		if err != nil {
+			return err
+		}
+
+		silent, err := (&net.Dialer{}).DialContext(ctx, "tcp", hostOf(authorize.Get("redirect_uri")))
+		if err != nil {
+			return err
+		}
+
+		defer func() { _ = silent.Close() }()
+
+		if err := silent.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+			return err
+		}
+
+		// The read ends without an error only when the server closes the connection.
+		if _, err := io.ReadAll(silent); err != nil {
+			t.Errorf("the silent connection was not closed: %v", err)
+		}
+
+		return browse(ctx, authorizationURL)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

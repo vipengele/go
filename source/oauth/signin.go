@@ -12,6 +12,16 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+)
+
+const (
+	// callbackConnTimeout is how long a connection to the callback server may take to send its request, or
+	// stay idle. Without it, any account of the machine can hold silent connections for the whole sign-in.
+	callbackConnTimeout = 5 * time.Second
+	// callbackHeaderBytes bounds the request line and headers, which hold the callback URL and the
+	// cookies of 127.0.0.1.
+	callbackHeaderBytes = 16 << 10
 )
 
 // SignIn signs a person in through their browser and returns the Tokens. It waits for them until ctx
@@ -53,7 +63,7 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, auth
 	h := &callbackHandler{state: randomText(), result: make(chan callbackResult, 1)}
 	authorizationURL := c.authorizationURL(redirectURI, h.state, verifier)
 
-	code, err := h.wait(ctx, listener, func() error { return open(ctx, authorizationURL) })
+	code, err := h.wait(ctx, listener, c.callbackConnTimeout, func() error { return open(ctx, authorizationURL) })
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -72,10 +82,20 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, auth
 }
 
 // wait serves h on listener, calls open and returns the code of the callback. It closes listener and
-// every connection before it returns.
-func (h *callbackHandler) wait(ctx context.Context, listener net.Listener, open func() error) (string, error) {
+// every connection before it returns. A connection is closed earlier when it keeps the server waiting
+// for timeout.
+func (h *callbackHandler) wait(
+	ctx context.Context, listener net.Listener, timeout time.Duration, open func() error,
+) (string, error) {
 	// net/http would otherwise report to the process's default logger.
-	server := &http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0)}
+	server := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: timeout,
+		ReadTimeout:       timeout,
+		IdleTimeout:       timeout,
+		MaxHeaderBytes:    callbackHeaderBytes,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
 	served := make(chan error, 1)
 
 	go func() { served <- server.Serve(listener) }()

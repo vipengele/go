@@ -49,6 +49,8 @@ type Client struct {
 	secret    string
 	transport httpclient.Transport
 	clock     clock.Clock
+	// callbackConnTimeout bounds how long the callback server waits on a connection.
+	callbackConnTimeout time.Duration
 }
 
 // An Option adjusts a Client.
@@ -111,7 +113,8 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		}),
-		clock: clock.System(),
+		clock:               clock.System(),
+		callbackConnTimeout: callbackConnTimeout,
 	}
 
 	for _, opt := range opts {
