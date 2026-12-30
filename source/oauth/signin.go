@@ -24,8 +24,8 @@ import (
 // open is given the file URL of an HTML page, which sends the browser on to the sign-in. It returns once
 // the browser has been asked, without waiting for the browser to exit, and when ctx ends; an error it
 // returns ends the sign-in. The page is in a new directory under os.TempDir that only this account can
-// enter, so the browser has to run as this account and be able to read a file there. One confined to a
-// sandbox may not, and then the sign-in lasts until ctx ends; WithPageDir names a directory that
+// enter (on Windows the new directory has the permissions of its parent), so the browser has to run as
+// this account and be able to read a file there. One confined to a sandbox may not, and then the sign-in lasts until ctx ends; WithPageDir names a directory that
 // browser can read, such as a non-hidden one in the home directory. A command that opens files, such as
 // open on macOS, picks the application registered for .html files, which may not be the browser. The
 // page works once (see the package documentation), so open does not follow it itself.

@@ -19,7 +19,8 @@
 // browser can read, such as a non-hidden one in the home directory. The function that opens the browser is given the file
 // URL of that page, because a program passes it on as a process argument, which other accounts can read.
 // On Windows the permissions are those the parent directory hands down, and the temporary directory is
-// the user's own by default. A second use of the link during the sign-in fails it.
+// the user's own by default, so a directory given to WithPageDir there must not be readable by other
+// accounts. A second use of the link during the sign-in fails it.
 //
 // The listener answers one callback carrying the state of this sign-in. It refuses every other request
 // and goes on waiting, so a web page or a program without the state can neither end the sign-in nor
