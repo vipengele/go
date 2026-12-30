@@ -8,6 +8,9 @@ const MaxLineLen = maxLineLen
 // ExitNotFound exposes exitNotFound to the external tests.
 const ExitNotFound = exitNotFound
 
+// ExitDuplicate exposes exitDuplicate to the external tests.
+const ExitDuplicate = exitDuplicate
+
 // WithRun replaces the running of security. A status other than 0 is the exit status it fails with.
 func WithRun(run func(stdin string, args []string) (stdout string, status int)) Option {
 	return func(s *Store) error {

@@ -37,11 +37,13 @@ type call struct {
 	args  []string
 }
 
-// fake answers every run of security with stdout and status and records the runs.
+// fake answers every run of security with stdout and status and records the runs. The first runs exit
+// with statuses, one each, in place of status.
 type fake struct {
-	stdout string
-	status int
-	calls  []call
+	stdout   string
+	status   int
+	statuses []int
+	calls    []call
 }
 
 func (f *fake) store(t *testing.T, opts ...keychain.Option) *keychain.Store {
@@ -49,6 +51,10 @@ func (f *fake) store(t *testing.T, opts ...keychain.Option) *keychain.Store {
 
 	s, err := keychain.New(append(opts, keychain.WithRun(func(stdin string, args []string) (string, int) {
 		f.calls = append(f.calls, call{stdin: stdin, args: args})
+
+		if n := len(f.calls) - 1; n < len(f.statuses) {
+			return f.stdout, f.statuses[n]
+		}
 
 		return f.stdout, f.status
 	}))...)
@@ -130,6 +136,32 @@ func TestSetWithoutAFileNamesNone(t *testing.T) {
 
 	if got, want := f.only(t).stdin, "add-generic-password -U -s \"svc\" -a \"acct\" -w base64:dg==\n"; got != want {
 		t.Errorf("command = %q, want %q", got, want)
+	}
+}
+
+func TestSetRunsAgainAfterADuplicateItem(t *testing.T) {
+	t.Parallel()
+
+	f := &fake{statuses: []int{keychain.ExitDuplicate}}
+	if err := f.store(t).Set(t.Context(), "svc", "acct", "v"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	if len(f.calls) != 2 || f.calls[0].stdin != f.calls[1].stdin || !slices.Equal(f.calls[0].args, f.calls[1].args) {
+		t.Errorf("runs = %q, want the same command twice", f.calls)
+	}
+}
+
+func TestSetRunsNoThirdTimeOnADuplicateItem(t *testing.T) {
+	t.Parallel()
+
+	f := &fake{status: keychain.ExitDuplicate}
+	if err := f.store(t).Set(t.Context(), "svc", "acct", "v"); err == nil {
+		t.Error("Set succeeded")
+	}
+
+	if len(f.calls) != 2 {
+		t.Errorf("security ran %d times, want 2", len(f.calls))
 	}
 }
 

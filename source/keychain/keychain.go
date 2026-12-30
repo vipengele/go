@@ -33,6 +33,10 @@ const valuePrefix = "base64:"
 // errSecItemNotFound, -25300.
 const exitNotFound = 44
 
+// exitDuplicate is the exit status of security for an item that is already there: the low byte of
+// errSecDuplicateItem, -25299.
+const exitDuplicate = 45
+
 var (
 	// ErrNotFound is wrapped by the error of Get and Delete when there is no such secret.
 	ErrNotFound = errors.New("secret not found")
@@ -109,7 +113,14 @@ func (s *Store) Set(ctx context.Context, service, account, value string) error {
 		return wrap("set", service, fmt.Errorf("the value is longer than %d bytes", MaxValueLen))
 	}
 
-	_, err := s.run(ctx, s.setCommand(service, account, value), "-i")
+	line := s.setCommand(service, account, value)
+	_, err := s.run(ctx, line, "-i")
+
+	// Two first Sets of one item can both find none for -U to replace, and the later add then fails.
+	// The item is there for a second run to replace.
+	if exit, ok := errors.AsType[exitError](err); ok && exit == exitDuplicate {
+		_, err = s.run(ctx, line, "-i")
+	}
 
 	return wrap("set", service, err)
 }
