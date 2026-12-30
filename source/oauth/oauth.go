@@ -133,11 +133,13 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 func defaultTransport() *http.Transport {
 	return &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
-		DialContext:         (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		DialContext:         defaultDialer().DialContext,
 		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 }
+
+func defaultDialer() *net.Dialer { return &net.Dialer{Timeout: 30 * time.Second} }
 
 // Format writes a placeholder, because a Client holds the client secret.
 func (Client) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }

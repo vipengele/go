@@ -215,9 +215,9 @@ func TestOnlyTheStatusOfAMissingItemIsNotFound(t *testing.T) {
 	for status, want := range map[int]bool{keychain.ExitNotFound: true, 1: false, 36: false, -1: false} {
 		s := (&fake{status: status}).store(t)
 
-		_, err := s.Get(t.Context(), "svc", "acct")
-		if err == nil || errors.Is(err, keychain.ErrNotFound) != want {
-			t.Errorf("Get with exit status %d = %v, want ErrNotFound: %t", status, err, want)
+		value, err := s.Get(t.Context(), "svc", "acct")
+		if value != "" || err == nil || errors.Is(err, keychain.ErrNotFound) != want {
+			t.Errorf("Get with exit status %d = %q, %v, want no value and ErrNotFound: %t", status, value, err, want)
 		}
 
 		err = s.Delete(t.Context(), "svc", "acct")
@@ -246,8 +246,12 @@ func TestErrorsHoldNoStoredValue(t *testing.T) {
 	assertHidden("long value", (&fake{}).store(t).Set(t.Context(), "svc", "acct", strings.Repeat(secret, keychain.MaxValueLen)))
 
 	for _, stored := range []string{secret, "base64:" + secret + "!", ""} {
-		_, err := (&fake{stdout: stored + "\n"}).store(t).Get(t.Context(), "svc", "acct")
+		value, err := (&fake{stdout: stored + "\n"}).store(t).Get(t.Context(), "svc", "acct")
 		assertHidden("value of another program", err)
+
+		if value != "" {
+			t.Errorf("Get returned %q beside its error", value)
+		}
 	}
 }
 
@@ -263,8 +267,8 @@ func TestUnusableInputNeverReachesSecurity(t *testing.T) {
 				t.Errorf("Set(%q, %q) succeeded", names[0], names[1])
 			}
 
-			if _, err := s.Get(t.Context(), names[0], names[1]); err == nil {
-				t.Errorf("Get(%q, %q) succeeded", names[0], names[1])
+			if value, err := s.Get(t.Context(), names[0], names[1]); err == nil || value != "" {
+				t.Errorf("Get(%q, %q) = %q, %v, want an error alone", names[0], names[1], value, err)
 			}
 
 			if err := s.Delete(t.Context(), names[0], names[1]); err == nil {

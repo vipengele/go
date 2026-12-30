@@ -1,9 +1,10 @@
 package oauth
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"errors"
-	"io"
+	"html/template"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -83,14 +84,20 @@ func (h *callbackHandler) end(w http.ResponseWriter, status int, text string, re
 	h.result <- result
 }
 
+const pageTemplate = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign-in</title><p>{{.}}</p></html>
+`
+
 // page writes a short page. text is constant: nothing of the request is repeated.
 func page(w http.ResponseWriter, status int, text string) {
-	body := "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Sign-in</title><p>" + text + "</p></html>\n"
+	// Buffered, since only a page with a Content-Length is whole once it is flushed. Neither the constant
+	// template nor the write to a buffer can fail.
+	var body bytes.Buffer
+	_ = template.Must(template.New("page").Parse(pageTemplate)).Execute(&body, text)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, body)
+	_, _ = body.WriteTo(w)
 }
 
 func equal(got, want string) bool {

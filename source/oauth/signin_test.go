@@ -108,6 +108,25 @@ func TestSignInWithoutASecretSendsNone(t *testing.T) {
 	}
 }
 
+func TestSignInWithoutScopesSendsNone(t *testing.T) {
+	p := newProvider(t)
+	cfg := p.config()
+	cfg.Scopes = nil
+
+	c, err := oauth.New(cfg, oauth.WithClientSecret(clientSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.SignIn(testContext(t), browse); err != nil {
+		t.Fatal(err)
+	}
+
+	if p.authorization().Has("scope") {
+		t.Error("the authorization request has a scope")
+	}
+}
+
 func TestSignInUsesNewValuesEachTime(t *testing.T) {
 	p := newProvider(t)
 	c := p.client(t)

@@ -97,9 +97,17 @@ func (h *callbackHandler) wait(
 		MaxHeaderBytes:    callbackHeaderBytes,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
-	served := make(chan error, 1)
 
-	go func() { served <- server.Serve(listener) }()
+	// serveErr is set once served is closed.
+	var serveErr error
+
+	served := make(chan struct{})
+
+	go func() {
+		defer close(served)
+
+		serveErr = server.Serve(listener)
+	}()
 
 	// Close rather than Shutdown, which would wait for a connection a browser opened ahead of need.
 	stop := func() {
@@ -128,10 +136,10 @@ func (h *callbackHandler) wait(
 		stop()
 
 		return "", fmt.Errorf("oauth: waiting for the browser: %w", ctx.Err())
-	case err := <-served:
+	case <-served:
 		_ = server.Close()
 
-		return "", fmt.Errorf("oauth: serve the callback: %w", err)
+		return "", fmt.Errorf("oauth: serve the callback: %w", serveErr)
 	}
 }
 

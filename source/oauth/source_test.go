@@ -52,6 +52,22 @@ func TestSourceHandsOutTheChosenToken(t *testing.T) {
 	}
 }
 
+func TestSourceTakesAnIDTokenExpiryUpToTheYear9999(t *testing.T) {
+	const last = 253402300799
+
+	for exp, usable := range map[int64]bool{-1: false, 0: false, 1: true, last: true, last + 1: false} {
+		p := newProvider(t)
+		p.setAnswer(respondWith(map[string]any{
+			"access_token": accessToken, "token_type": "Bearer", "id_token": idToken(time.Unix(exp, 0)),
+		}))
+
+		got, err := newSource(t, p.client(t), oauth.WithIDToken()).Token(testContext(t))
+		if usable != (err == nil) || usable && !got.Expiry.Equal(time.Unix(exp, 0)) {
+			t.Errorf("Token with the expiry %d = one that expires at %v, %v, want it usable: %t", exp, got.Expiry, err, usable)
+		}
+	}
+}
+
 // The new refresh token replaces the old one even when the answer that carries it is unusable: a
 // provider that replaces refresh tokens has ended the old one.
 func TestSourceReplacesTheRefreshToken(t *testing.T) {
@@ -162,6 +178,10 @@ func TestSourceUsesTheRefreshTokenOnceAtATimeAndStops(t *testing.T) {
 
 	if err := s.Stop(ctx); err != nil {
 		t.Fatal(err)
+	}
+
+	if err := s.Stop(ctx); err != nil {
+		t.Errorf("a second Stop: %v", err)
 	}
 
 	if !stored {
