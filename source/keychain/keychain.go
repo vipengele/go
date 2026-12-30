@@ -97,8 +97,9 @@ func New(opts ...Option) (*Store, error) {
 
 // Set stores value under service and account and replaces the value that is there. The value is any
 // string of at most MaxValueLen bytes. The service and the account are 1 to MaxNameLen bytes long and
-// hold no control character, double quote or backslash. When ctx ends during the call, the value may
-// or may not have been stored.
+// hold no control character, double quote or backslash. Get and Delete pass the service and the account
+// as process arguments other accounts can see, so neither may hold anything private, such as an email
+// address: use an opaque name. When ctx ends during the call, the value may or may not have been stored.
 func (s *Store) Set(ctx context.Context, service, account, value string) error {
 	if err := s.check(service, account); err != nil {
 		return wrap("set", service, err)
