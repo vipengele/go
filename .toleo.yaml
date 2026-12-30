@@ -30,6 +30,8 @@ modules:
     language: go
   - path: source/jsonschema
     language: go
+  - path: source/keychain
+    language: go
   - path: source/postgres
     language: go
   - path: source/resilience

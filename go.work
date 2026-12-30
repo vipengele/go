@@ -32,6 +32,8 @@ use ./source/jobs/core
 
 use ./source/jsonschema
 
+use ./source/keychain
+
 use ./source/telemetry/core
 
 use ./source/daemon/telemetry

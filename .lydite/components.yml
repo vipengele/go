@@ -124,6 +124,10 @@ components:
     dir: source/jsonschema
     runner: go-test
     args: ["-race", "./..."]
+  - name: keychain
+    dir: source/keychain
+    runner: go-test
+    args: ["-race", "./..."]
   - name: telemetry-core
     dir: source/telemetry/core
     runner: go-test
