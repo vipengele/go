@@ -352,6 +352,20 @@ func TestSignInEndsWhenTheBrowserCannotBeOpened(t *testing.T) {
 	}
 }
 
+func TestSignInMatchesItsContextWhenOpeningFailsAsItEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(testContext(t))
+	errOpen := errors.New("signal: killed")
+
+	_, err := newProvider(t).client(t).SignIn(ctx, func(context.Context, string) error {
+		cancel()
+
+		return errOpen
+	})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, errOpen) {
+		t.Errorf("SignIn: %v", err)
+	}
+}
+
 func hostOf(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {

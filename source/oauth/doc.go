@@ -15,8 +15,10 @@
 //
 // That URL holds the state and the PKCE challenge, and it becomes a process argument when the function
 // passes it to a command. On a machine shared with other accounts, one that reads it there and reaches
-// the callback first can sign the person in to an account of its own, or end the sign-in. A function that
-// calls an API of the operating system instead of a command keeps the URL out of the process list.
+// the callback first can sign the person in to an account of its own, or end the sign-in. Calling an API of
+// the operating system instead of a command keeps the URL out of the process list only where the system
+// hands it to the browser without a command line, as macOS does. On Linux the desktop can itself start the
+// browser with the URL as an argument, so calling an API does not avoid the exposure there.
 //
 // The URL also carries every value of Config.AuthParams and any query of Config.AuthorizationURL, which
 // those accounts can then read. Neither may hold anything private, such as an email address in

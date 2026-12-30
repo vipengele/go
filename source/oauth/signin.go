@@ -24,8 +24,10 @@ import (
 //
 // The URL holds the state and the PKCE challenge. When open passes it to a command, it is a process
 // argument, which the other accounts of the machine can read. One that reads it and reaches the callback
-// first can sign the person in to an account of its own. An open that calls an API of the operating
-// system instead of a command keeps the URL out of the process list.
+// first can sign the person in to an account of its own. Calling an API of the operating system instead
+// of a command keeps the URL out of the process list only where the system hands it to the browser
+// without a command line, as macOS does. On Linux the desktop can itself start the browser with the URL
+// as an argument, so calling an API does not avoid the exposure there.
 //
 // The URL also carries every value of Config.AuthParams and any query of Config.AuthorizationURL, so
 // neither may hold anything private, such as an email address in login_hint or a token in id_token_hint.
@@ -87,6 +89,11 @@ func (h *callbackHandler) wait(ctx context.Context, listener net.Listener, open 
 
 	if err := open(); err != nil {
 		stop()
+
+		// open can fail because ctx ended without saying so, as a killed command does.
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("oauth: open the browser: %w: %w", ctx.Err(), err)
+		}
 
 		return "", fmt.Errorf("oauth: open the browser: %w", err)
 	}
