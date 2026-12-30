@@ -16,8 +16,8 @@ built on `update`.
 A library opens a port, sends a request or starts a process only when the application asks it to:
 `httpserver`, which a daemon serves HTTP through, listens, and `oauth` listens on a free port of
 127.0.0.1 while a sign-in is in progress; `httpclient`, `github`, `update`, `filestore/s3`, `postgres`,
-`oauth`, `ai/anthropic` and `telemetry/core` connect out; `keychain` runs `/usr/bin/security`
-(ADR-0102).
+`oauth`, `ai/anthropic` and `telemetry/core` connect out; `keychain` (which runs `/usr/bin/security`,
+ADR-0102), `daemon/service`, `update`, `cli/spec` and `cli/core` start processes.
 
 ## What we protect
 
