@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "5f2dd3abbb09",
+      "head": "935a2791b8db0cb0aba42b6f5e91881807eda29f",
+      "pass": 1,
+      "step": "pass",
+      "time": "2026-12-30T11:18:18Z"
+    }
+  ],
   "branch": "claude/affectionate-pascal-lrxysn",
   "carried_in": [
     {
