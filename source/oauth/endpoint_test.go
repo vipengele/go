@@ -264,12 +264,15 @@ func TestFormattingHoldsNoSecret(t *testing.T) {
 
 	tokens := oauth.Tokens{AccessToken: accessToken, RefreshToken: refreshToken, IDToken: "s3cret-id"}
 
+	holder := struct{ Client oauth.Client }{*c}
+
 	var logged strings.Builder
 	slog.New(slog.NewJSONHandler(&logged, nil)).Info("m", "tokens", tokens, "client", c, "source", source,
-		"session", struct{ Tokens oauth.Tokens }{tokens})
+		"value", *c, "holder", holder, "session", struct{ Tokens oauth.Tokens }{tokens})
 
 	text := logged.String() + fmt.Sprintf("%v %+v %#v %v %+v %#v %v %+v %#v",
 		tokens, tokens, &tokens, c, c, c, source, source, source)
+	text += fmt.Sprintf("%v %+v %#v %v %+v %#v", *c, *c, *c, holder, holder, holder)
 
 	var encoded bytes.Buffer
 	for _, v := range []any{tokens, struct{ Tokens oauth.Tokens }{tokens}} {

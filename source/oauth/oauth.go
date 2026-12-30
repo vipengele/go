@@ -42,8 +42,10 @@ type Config struct {
 	AuthParams map[string]string
 }
 
-// A Client signs people in with one provider. It is safe for concurrent use. Formatting it writes a
-// placeholder.
+// A Client signs people in with one provider. It is safe for concurrent use. Formatting it, alone or in
+// an exported field, writes a placeholder. The client secret is written where the standard library does
+// not call the methods of a value: a Client value in an unexported field of a struct that is formatted or
+// logged, and one formatted with %p.
 type Client struct {
 	cfg       Config
 	secret    string
@@ -138,7 +140,7 @@ func defaultTransport() *http.Transport {
 }
 
 // Format writes a placeholder, because a Client holds the client secret.
-func (*Client) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
+func (Client) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
 
 func (cfg *Config) check() error {
 	if err := checkEndpoint("AuthorizationURL", cfg.AuthorizationURL); err != nil {
