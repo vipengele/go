@@ -1,7 +1,9 @@
 package oauth_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -248,6 +250,15 @@ func TestFormattingHoldsNoSecret(t *testing.T) {
 
 	text := logged.String() + fmt.Sprintf("%v %+v %#v %v %+v %#v %v %+v %#v",
 		tokens, tokens, &tokens, c, c, c, source, source, source)
+
+	var encoded bytes.Buffer
+	for _, v := range []any{tokens, struct{ Tokens oauth.Tokens }{tokens}} {
+		if err := gob.NewEncoder(&encoded).Encode(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	text += encoded.String()
 	if strings.Contains(text, "s3cret") {
 		t.Errorf("a secret is in %s", text)
 	}

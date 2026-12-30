@@ -203,3 +203,6 @@ func (Tokens) LogValue() slog.Value { return slog.StringValue(redacted) }
 // MarshalText returns a placeholder, which JSON writes, as do the handlers of log/slog for Tokens in a
 // field.
 func (Tokens) MarshalText() ([]byte, error) { return []byte(redacted), nil }
+
+// MarshalBinary returns a placeholder, which encoding/gob writes.
+func (Tokens) MarshalBinary() ([]byte, error) { return []byte(redacted), nil }
