@@ -47,6 +47,7 @@ type Client struct {
 	secret    string
 	transport httpclient.Transport
 	clock     clock.Clock
+	pageDir   string
 }
 
 // An Option adjusts a Client.
@@ -86,6 +87,22 @@ func WithClock(cl clock.Clock) Option {
 		}
 
 		c.clock = cl
+
+		return nil
+	}
+}
+
+// WithPageDir sets the existing directory under which SignIn writes the page that opens the sign-in.
+// The default is os.TempDir, which a browser confined to a sandbox may not be able to read, as one
+// with a private /tmp cannot. Name a directory that browser can read, such as a non-hidden one in the
+// home directory, and that only this account can write to.
+func WithPageDir(dir string) Option {
+	return func(c *Client) error {
+		if dir == "" {
+			return &ConfigError{Field: "PageDir", Reason: "is empty"}
+		}
+
+		c.pageDir = dir
 
 		return nil
 	}

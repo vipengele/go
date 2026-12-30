@@ -24,10 +24,11 @@ import (
 // open is given the file URL of an HTML page, which sends the browser on to the sign-in. It returns once
 // the browser has been asked, without waiting for the browser to exit, and when ctx ends; an error it
 // returns ends the sign-in. The page is in a new directory under os.TempDir that only this account can
-// enter, so the browser has to run as this account and be able to read a file there, which one confined
-// to a sandbox may not. A command that opens files, such as open on macOS, picks the application
-// registered for .html files, which may not be the browser. The page works once (see the package
-// documentation), so open does not follow it itself.
+// enter, so the browser has to run as this account and be able to read a file there. One confined to a
+// sandbox may not, and then the sign-in lasts until ctx ends; WithPageDir names a directory that
+// browser can read, such as a non-hidden one in the home directory. A command that opens files, such as
+// open on macOS, picks the application registered for .html files, which may not be the browser. The
+// page works once (see the package documentation), so open does not follow it itself.
 //
 // An authorization that was denied is an *AuthorizationError. A failed exchange of the code is a
 // *httpclient.TokenRefusedError or a *httpclient.TokenEndpointError. When ctx ends first, the error
@@ -51,7 +52,7 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, page
 	h := &callbackHandler{link: randomText(), state: randomText(), result: make(chan callbackResult, 1)}
 	h.authorizationURL = c.authorizationURL(redirectURI, h.state, verifier)
 
-	pageURL, remove, err := writeLinkPage(origin + linkPath + h.link)
+	pageURL, remove, err := writeLinkPage(c.pageDir, origin+linkPath+h.link)
 	if err != nil {
 		_ = listener.Close()
 
@@ -77,10 +78,11 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, page
 	return t, nil
 }
 
-// writeLinkPage writes an HTML page that sends the browser to link, and returns its file URL and the
-// function that removes it. The URL becomes a process argument, which other accounts can read, so the
+// writeLinkPage writes an HTML page that sends the browser to link, in a new directory under pageDir, or
+// under os.TempDir when pageDir is empty. It returns the file URL of the page and the function that
+// removes it. The URL becomes a process argument, which other accounts can read, so the
 // link is only in the file, which they cannot.
-func writeLinkPage(link string) (fileURL string, remove func(), err error) {
+func writeLinkPage(pageDir, link string) (fileURL string, remove func(), err error) {
 	var body strings.Builder
 
 	err = template.Must(template.New("").Parse(`<!doctype html><html lang="en"><meta charset="utf-8">`+
@@ -90,8 +92,12 @@ func writeLinkPage(link string) (fileURL string, remove func(), err error) {
 		return "", nil, err
 	}
 
-	// A file URL has no relative form, and TMPDIR may be relative.
-	parent, err := filepath.Abs(os.TempDir())
+	if pageDir == "" {
+		pageDir = os.TempDir()
+	}
+
+	// A file URL has no relative form, and either directory may be relative.
+	parent, err := filepath.Abs(pageDir)
 	if err != nil {
 		return "", nil, err
 	}

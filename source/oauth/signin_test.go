@@ -139,6 +139,58 @@ func TestSignInKeepsTheLinkOutOfWhatOpenIsGiven(t *testing.T) {
 	}
 }
 
+func TestSignInWritesThePageUnderTheGivenDirectory(t *testing.T) {
+	dir := t.TempDir()
+	// Nothing can be written under the default.
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("TMPDIR", missing)
+	t.Setenv("TMP", missing)
+
+	var file string
+
+	_, err := newProvider(t).client(t, oauth.WithPageDir(dir)).SignIn(testContext(t), func(ctx context.Context, pageURL string) error {
+		var err error
+
+		if file, err = pageFile(pageURL); err != nil {
+			return err
+		}
+
+		for path, want := range map[string]fs.FileMode{file: 0o600, filepath.Dir(file): 0o700} {
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+
+			// Windows has no such modes.
+			if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != want {
+				t.Errorf("%s has mode %o, want %o", path, got, want)
+			}
+		}
+
+		return browse(ctx, pageURL)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if filepath.Dir(filepath.Dir(file)) != dir {
+		t.Errorf("the page is %q, want one in a directory of its own under %q", file, dir)
+	}
+
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the sign-in left %v behind, %v", left, err)
+	}
+}
+
+func TestNewRefusesAnEmptyPageDir(t *testing.T) {
+	_, err := oauth.New(newProvider(t).config(), oauth.WithPageDir(""))
+
+	var config *oauth.ConfigError
+	if !errors.As(err, &config) || config.Field != "PageDir" {
+		t.Errorf("New: %v", err)
+	}
+}
+
 func TestSignInEndsWhenThePageCannotBeWritten(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	t.Setenv("TMPDIR", missing)
