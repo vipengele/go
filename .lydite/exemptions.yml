@@ -68,6 +68,8 @@ exemptions:
       - source/jsonschema/go.sum
       - source/keychain/go.mod
       - source/keychain/go.sum
+      - source/oauth/go.mod
+      - source/oauth/go.sum
       - source/postgres/go.mod
       - source/postgres/go.sum
       - source/postgres/telemetry/go.mod

@@ -24,6 +24,7 @@ which [toleo](https://github.com/pedromvgomes/toleo) creates when the release pu
 | [`source/filestore/s3`](source/filestore/s3) | `go.vipengele.org/filestore/s3` |
 | [`source/jsonschema`](source/jsonschema) | `go.vipengele.org/jsonschema` |
 | [`source/keychain`](source/keychain) | `go.vipengele.org/keychain` |
+| [`source/oauth`](source/oauth) | `go.vipengele.org/oauth` |
 | [`source/httpclient`](source/httpclient) | `go.vipengele.org/httpclient` |
 | [`source/httpclient/telemetry`](source/httpclient/telemetry) | `go.vipengele.org/httpclient/telemetry` |
 | [`source/github`](source/github) | `go.vipengele.org/github` |

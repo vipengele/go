@@ -56,6 +56,8 @@ dependabot:
   - ecosystem: gomod
     directory: /source/keychain
   - ecosystem: gomod
+    directory: /source/oauth
+  - ecosystem: gomod
     directory: /source/telemetry/core
   - ecosystem: gomod
     directory: /source/daemon/telemetry

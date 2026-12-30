@@ -32,6 +32,8 @@ modules:
     language: go
   - path: source/keychain
     language: go
+  - path: source/oauth
+    language: go
   - path: source/postgres
     language: go
   - path: source/resilience

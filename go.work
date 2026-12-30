@@ -34,6 +34,8 @@ use ./source/jsonschema
 
 use ./source/keychain
 
+use ./source/oauth
+
 use ./source/telemetry/core
 
 use ./source/daemon/telemetry
