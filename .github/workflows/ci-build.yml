@@ -88,6 +88,26 @@ jobs:
       # of its packages, runs its suite on the gated windows-latest job in
       # ci-test (ADR-0030). This cross-compile still vets those files here, on
       # Linux, and writes no artefacts. A project without one skips the step.
+      # A `*_darwin.go` or `*_darwin_test.go` file is outside the Linux build, so the
+      # lint above never reads it. This cross-compile vets and lints those files
+      # with the golangci-lint the action put on PATH, without cgo. A project
+      # without one skips the step.
+      - id: darwin
+        name: detect *_darwin.go and *_darwin_test.go
+        run: |
+          if [[ -n "$(find . \( -name '*_darwin.go' -o -name '*_darwin_test.go' \) -not -path './vendor/*' -print -quit)" ]]; then
+            echo "files=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "files=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: GOOS=darwin go vet and golangci-lint
+        if: steps.darwin.outputs.files == 'true'
+        env:
+          GOOS: darwin
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          golangci-lint run
       - id: windows
         name: detect *_windows.go and *_windows_test.go
         run: |
