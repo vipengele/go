@@ -35,6 +35,9 @@
 # project's suite against it, through the S3_TEST_* variables its server tests are gated on. It
 # fails when any test skips.
 #
+# When keychain is affected, test-keychain runs its suite on macos-latest, where its tests run the
+# real /usr/bin/security on keychain files of their own. It fails when any test skips.
+#
 # A failed job fails this workflow, and with it the test stage ci-gate checks.
 name: ci-test
 
@@ -412,3 +415,51 @@ jobs:
         run: |
           set -uo pipefail
           docker ps -aq --filter label=s3test | xargs -r docker rm -f
+
+  test-keychain:
+    name: test-keychain
+    needs: detect
+    # contains() on an array matches whole elements, so only the keychain project selects this
+    # job.
+    if: contains(fromJSON(needs.detect.outputs.projects), 'keychain')
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source/keychain
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The project has no dependency, so no go.sum to key a cache on.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/keychain/go.mod
+          cache: false
+      # go test exits 0 when a test is skipped or nothing matched, so the log has to show a pass
+      # for each test that runs security and no skip. The list names the tests of
+      # security_darwin_test.go and changes when one is added.
+      - name: test keychain
+        run: |
+          set -euo pipefail
+          go test -race -shuffle=on -v ./... 2>&1 | tee keychain.log
+          if grep -q -- '--- SKIP' keychain.log; then
+            grep -- '--- SKIP' keychain.log
+            echo "::error::a keychain test skipped"
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestKeychainSetsReplacesReadsAndDeletes \
+            TestKeychainReportsAMissingItem \
+            TestKeychainTakesTheLongestAndOddestNames \
+            TestInteractiveModeExitsWithTheStatusOfItsCommand \
+            TestKeychainHonoursADoneContext; do
+            if ! grep -q -- "--- PASS: ${name} " keychain.log; then
+              echo "::error::keychain test ${name} did not pass"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
