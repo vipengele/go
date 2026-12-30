@@ -2203,9 +2203,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:information-disclosure",
+      "check_reason": "No shipped or documented caller puts a private value in AuthParams",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/oauth/oauth.go:38-41",
@@ -2251,9 +2252,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing shipped or documented reaches it",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpclient/transport.go:18-21",
@@ -2297,9 +2299,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:information-disclosure",
+      "check_reason": "The documentation already limits the claim",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/oauth/signin.go:27-30",
@@ -2344,9 +2347,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:information-exposure",
+      "check_reason": "The documentation already limits the claim",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/oauth/signin.go:27-30",
@@ -2391,9 +2395,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Needs two independent conditions and costs a repeated sign-in",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/oauth/signin.go:21-23",
@@ -2446,9 +2451,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "Holds on the owner's statement that TOLEO_TOKEN is not set",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": "no-repro",
       "evidence": [
         ".github/workflows/toleo.yml:17-19",
@@ -2687,9 +2693,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "Holds on the owner's statement that TOLEO_TOKEN is not set",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": "no-repro",
       "evidence": [
         ".github/workflows/toleo.yml:17-19",
@@ -2953,9 +2960,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:duplicated-mechanism",
+      "check_reason": "Only a future edit to one copy triggers it",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/oauth/endpoint.go:118-135",
@@ -2999,9 +3007,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Nothing shipped or documented reaches it",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/httpclient/transport.go:18",
@@ -3045,9 +3054,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "Holds on the owner's statement that TOLEO_TOKEN is not set",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": "no-repro",
       "evidence": [
         ".github/workflows/toleo.yml:17-19",
@@ -3291,9 +3301,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "Holds on the owner's statement that TOLEO_TOKEN is not set",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": "no-repro",
       "evidence": [
         ".github/workflows/toleo.yml:17-19",
@@ -3367,13 +3378,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "3127040c6d081683fe898fc54c809063c44940e3",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-30T11:41:41Z",
-    "step": "check"
-  },
+  "open": null,
   "phase": "pr",
   "steps": [
     {
@@ -3463,6 +3468,25 @@
       "pass": 4,
       "recorded": "2026-12-30T11:41:38Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "27c0fc92e597",
+        "3e32db77c83a",
+        "6bc0a609b39b",
+        "876a7de0ccd3",
+        "9af2604a2c80",
+        "a6e160559c61",
+        "bbfae416dd42"
+      ],
+      "head_after": "3127040c6d081683fe898fc54c809063c44940e3",
+      "head_before": "3127040c6d081683fe898fc54c809063c44940e3",
+      "pass": 4,
+      "recorded": "2026-12-30T11:43:23Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
