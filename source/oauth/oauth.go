@@ -36,7 +36,9 @@ type Config struct {
 	Scopes []string
 
 	// AuthParams are further parameters of the authorization request. A parameter the package sets
-	// itself is refused.
+	// itself is refused. The values, and any query of AuthorizationURL, are part of the URL SignIn gives
+	// its open, which other accounts can see when open passes it to a command. Neither may hold anything
+	// private, such as an email address in login_hint or a token in id_token_hint.
 	AuthParams map[string]string
 }
 

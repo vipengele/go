@@ -18,6 +18,10 @@
 // the callback first can sign the person in to an account of its own, or end the sign-in. A function that
 // calls an API of the operating system instead of a command keeps the URL out of the process list.
 //
+// The URL also carries every value of Config.AuthParams and any query of Config.AuthorizationURL, which
+// those accounts can then read. Neither may hold anything private, such as an email address in
+// login_hint or a token in id_token_hint.
+//
 // The listener answers one callback carrying the state of this sign-in. It refuses every other request
 // and goes on waiting, so a web page or a program without the state can neither end the sign-in nor
 // slip in a code of its own. A provider that reports an error without the state is refused like them,

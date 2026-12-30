@@ -27,6 +27,9 @@ import (
 // first can sign the person in to an account of its own. An open that calls an API of the operating
 // system instead of a command keeps the URL out of the process list.
 //
+// The URL also carries every value of Config.AuthParams and any query of Config.AuthorizationURL, so
+// neither may hold anything private, such as an email address in login_hint or a token in id_token_hint.
+//
 // An authorization that was denied is an *AuthorizationError. A failed exchange of the code is a
 // *httpclient.TokenRefusedError or a *httpclient.TokenEndpointError. When ctx ends first, the error
 // matches its Err.
