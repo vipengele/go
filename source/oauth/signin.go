@@ -6,34 +6,31 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
 // SignIn signs a person in through their browser and returns the Tokens. It waits for them until ctx
 // ends, so give it a context the person can cancel or one with a deadline. When it returns, nothing
-// listens any more and the page it wrote is removed.
+// listens any more.
 //
-// open is given the file URL of an HTML page, which sends the browser on to the sign-in. It returns once
-// the browser has been asked, without waiting for the browser to exit, and when ctx ends; an error it
-// returns ends the sign-in. The page is in a new directory under os.TempDir that only this account can
-// enter (on Windows the new directory has the permissions of its parent), so the browser has to run as
-// this account and be able to read a file there. One confined to a sandbox may not, and then the sign-in lasts until ctx ends; WithPageDir names a directory that
-// browser can read, such as a non-hidden one in the home directory. A command that opens files, such as
-// open on macOS, picks the application registered for .html files, which may not be the browser. The
-// page works once (see the package documentation), so open does not follow it itself.
+// open is given the provider's authorization URL and opens it in the browser. It returns once the
+// browser has been asked, without waiting for the browser to exit, and when ctx ends. An error it
+// returns ends the sign-in and is wrapped as it is, so it must not quote the URL.
+//
+// The URL holds the state and the PKCE challenge. When open passes it to a command, it is a process
+// argument, which the other accounts of the machine can read. One that reads it and reaches the callback
+// first can sign the person in to an account of its own. An open that calls an API of the operating
+// system instead of a command keeps the URL out of the process list.
 //
 // An authorization that was denied is an *AuthorizationError. A failed exchange of the code is a
 // *httpclient.TokenRefusedError or a *httpclient.TokenEndpointError. When ctx ends first, the error
 // matches its Err.
-func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, pageURL string) error) (Tokens, error) {
+func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, authorizationURL string) error) (Tokens, error) {
 	if open == nil {
 		return Tokens{}, &ConfigError{Field: "open", Reason: "is nil"}
 	}
@@ -45,22 +42,13 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, page
 		return Tokens{}, fmt.Errorf("oauth: listen for the callback: %w", err)
 	}
 
-	origin := "http://" + listener.Addr().String()
-	redirectURI := origin + callbackPath
+	redirectURI := "http://" + listener.Addr().String() + callbackPath
 	verifier := randomText()
 
-	h := &callbackHandler{link: randomText(), state: randomText(), result: make(chan callbackResult, 1)}
-	h.authorizationURL = c.authorizationURL(redirectURI, h.state, verifier)
+	h := &callbackHandler{state: randomText(), result: make(chan callbackResult, 1)}
+	authorizationURL := c.authorizationURL(redirectURI, h.state, verifier)
 
-	pageURL, remove, err := writeLinkPage(c.pageDir, origin+linkPath+h.link)
-	if err != nil {
-		_ = listener.Close()
-
-		return Tokens{}, fmt.Errorf("oauth: write the page that opens the sign-in: %w", err)
-	}
-	defer remove()
-
-	code, err := h.wait(ctx, listener, func() error { return open(ctx, pageURL) })
+	code, err := h.wait(ctx, listener, func() error { return open(ctx, authorizationURL) })
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -76,55 +64,6 @@ func (c *Client) SignIn(ctx context.Context, open func(ctx context.Context, page
 	}
 
 	return t, nil
-}
-
-// writeLinkPage writes an HTML page that sends the browser to link, in a new directory under pageDir, or
-// under os.TempDir when pageDir is empty. It returns the file URL of the page and the function that
-// removes it. The URL becomes a process argument, which other accounts can read, so the
-// link is only in the file, which they cannot.
-func writeLinkPage(pageDir, link string) (fileURL string, remove func(), err error) {
-	var body strings.Builder
-
-	err = template.Must(template.New("").Parse(`<!doctype html><html lang="en"><meta charset="utf-8">`+
-		`<meta http-equiv="refresh" content="0;url={{.}}"><title>Sign-in</title><p>Opening the sign-in.</p></html>
-`)).Execute(&body, link)
-	if err != nil {
-		return "", nil, err
-	}
-
-	if pageDir == "" {
-		pageDir = os.TempDir()
-	}
-
-	// A file URL has no relative form, and either directory may be relative.
-	parent, err := filepath.Abs(pageDir)
-	if err != nil {
-		return "", nil, err
-	}
-
-	// MkdirTemp creates the directory with mode 0700.
-	dir, err := os.MkdirTemp(parent, "sign-in-")
-	if err != nil {
-		return "", nil, err
-	}
-
-	// A page left behind leads nowhere, since the listener is closed by then.
-	remove = func() { _ = os.RemoveAll(dir) }
-
-	file := filepath.Join(dir, "sign-in.html")
-	if err := os.WriteFile(file, []byte(body.String()), 0o600); err != nil {
-		remove()
-
-		return "", nil, err
-	}
-
-	path := filepath.ToSlash(file)
-	if !strings.HasPrefix(path, "/") {
-		// A Windows path starts with its drive letter.
-		path = "/" + path
-	}
-
-	return (&url.URL{Scheme: "file", Path: path}).String(), remove, nil
 }
 
 // wait serves h on listener, calls open and returns the code of the callback. It closes listener and

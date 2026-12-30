@@ -10,23 +10,19 @@
 // # The sign-in
 //
 // SignIn listens on a free port of 127.0.0.1, and the redirect URI is http://127.0.0.1:<port>/callback.
-// The provider has to accept that address with any port, as RFC 8252 asks. The browser
-// gets there through a link to the listener, which works once and redirects to the provider. Whoever
-// uses the link first can complete the sign-in with an account of their own, so it is kept from the other
-// accounts of the machine: SignIn writes it into an HTML page with mode 0600, in a new directory
-// with mode 0700, and removes both when it returns. That directory is under os.TempDir, which a browser
-// confined to a sandbox may not be able to read; WithPageDir is the remedy, naming a directory that
-// browser can read, such as a non-hidden one in the home directory. The function that opens the browser is given the file
-// URL of that page, because a program passes it on as a process argument, which other accounts can read.
-// On Windows the permissions are those the parent directory hands down, and the temporary directory is
-// the user's own by default, so a directory given to WithPageDir there must not be readable by other
-// accounts. A second use of the link during the sign-in fails it.
+// The provider has to accept that address with any port, as RFC 8252 asks. The function that opens the
+// browser is given the provider's authorization URL.
+//
+// That URL holds the state and the PKCE challenge, and it becomes a process argument when the function
+// passes it to a command. On a machine shared with other accounts, one that reads it there and reaches
+// the callback first can sign the person in to an account of its own, or end the sign-in. A function that
+// calls an API of the operating system instead of a command keeps the URL out of the process list.
 //
 // The listener answers one callback carrying the state of this sign-in. It refuses every other request
 // and goes on waiting, so a web page or a program without the state can neither end the sign-in nor
-// slip in a code of its own. A provider that reports an error without the state is refused like them, and the sign-in
-// then lasts until its context ends. A program that obtains the code cannot redeem it, since the PKCE
-// verifier never leaves the process except to the token endpoint.
+// slip in a code of its own. A provider that reports an error without the state is refused like them,
+// and the sign-in then lasts until its context ends. A program that obtains the person's code cannot
+// redeem it, since the PKCE verifier never leaves the process except to the token endpoint.
 //
 // # ID tokens are not verified
 //
@@ -44,6 +40,7 @@
 // # Secrets
 //
 // No error holds a token, a code, a verifier, a state or the client secret, and none quotes what an
-// endpoint or a callback sent. The package writes no log record and starts no process. The one
-// file it writes is the page of a sign-in, which holds the link and no other secret.
+// endpoint or a callback sent. The error of the function that opens the browser is wrapped as it is, so
+// that function must not quote the URL in it. The package writes no log record and no file, and starts
+// no process.
 package oauth

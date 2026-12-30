@@ -8,16 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -234,71 +230,16 @@ func get(rawURL string, follow bool) (*http.Response, string, error) {
 	return resp, string(body), err
 }
 
-// pageFile returns the path of the file pageURL names.
-func pageFile(pageURL string) (string, error) {
-	u, err := url.Parse(pageURL)
-	if err != nil {
-		return "", err
-	}
-
-	if u.Scheme != "file" || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("%q is not the URL of a local file", pageURL)
-	}
-
-	path := u.Path
-	if filepath.VolumeName(path[1:]) != "" {
-		path = path[1:]
-	}
-
-	return filepath.FromSlash(path), nil
-}
-
-// linkIn returns the link the page at pageURL sends a browser to.
-func linkIn(pageURL string) (string, error) {
-	file, err := pageFile(pageURL)
-	if err != nil {
-		return "", err
-	}
-
-	body, err := os.ReadFile(file)
-	if err != nil {
-		return "", err
-	}
-
-	refresh := regexp.MustCompile(`<meta http-equiv="refresh" content="0;url=([^"]*)">`).FindSubmatch(body)
-	if refresh == nil {
-		return "", fmt.Errorf("the page %q sends the browser nowhere", body)
-	}
-
-	return html.UnescapeString(string(refresh[1])), nil
-}
-
-// browse opens the page at pageURL as a browser does, following it to the callback.
-func browse(_ context.Context, pageURL string) error {
-	link, err := linkIn(pageURL)
-	if err != nil {
-		return err
-	}
-
-	_, _, err = get(link, true)
+// browse opens authorizationURL as a browser does, following it to the callback.
+func browse(_ context.Context, authorizationURL string) error {
+	_, _, err := get(authorizationURL, true)
 
 	return err
 }
 
-// authorizeAt opens the link in the page at pageURL without following the redirect, and returns the
-// parameters of the authorization request.
-func authorizeAt(pageURL string) (url.Values, error) {
-	link, err := linkIn(pageURL)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, _, err := get(link, false)
-	if err != nil {
-		return nil, err
-	}
-
-	u, err := resp.Location()
+// parametersOf returns the parameters of the authorization request at authorizationURL.
+func parametersOf(authorizationURL string) (url.Values, error) {
+	u, err := url.Parse(authorizationURL)
 	if err != nil {
 		return nil, err
 	}
