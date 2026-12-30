@@ -25,10 +25,12 @@ const (
 	StringSliceKind
 	// Int64Kind is a flag created by [Int64Flag], holding an int64.
 	Int64Kind
+	// StringArrayKind is a flag created by [StringArrayFlag], holding a []string.
+	StringArrayKind
 )
 
-// String returns "bool", "string", "int", "duration", "stringslice" or "int64", and
-// "FlagKind(n)" for any other value.
+// String returns "bool", "string", "int", "duration", "stringslice", "int64" or
+// "stringarray", and "FlagKind(n)" for any other value.
 func (k FlagKind) String() string {
 	switch k {
 	case BoolKind:
@@ -43,13 +45,15 @@ func (k FlagKind) String() string {
 		return "stringslice"
 	case Int64Kind:
 		return "int64"
+	case StringArrayKind:
+		return "stringarray"
 	}
 	return fmt.Sprintf("FlagKind(%d)", int(k))
 }
 
 // Flag describes a flag a [Command] declares in its Flags. It is implemented only by the
-// handles [BoolFlag], [StringFlag], [IntFlag], [DurationFlag], [StringSliceFlag] and [Int64Flag]
-// return, so an adapter maps every Flag it is given by its [FlagKind].
+// handles [BoolFlag], [StringFlag], [IntFlag], [DurationFlag], [StringSliceFlag], [StringArrayFlag]
+// and [Int64Flag] return, so an adapter maps every Flag it is given by its [FlagKind].
 type Flag interface {
 	// Name is the long name, used as --name, and the key of the flag's value in an [Invocation].
 	Name() string
@@ -81,6 +85,7 @@ type FlagValue interface {
 // FlagOf is the handle of a flag holding a T. It is created once, with the command that lists
 // it, and holds no per-execution state: [FlagOf.Get] reads the value from an [Invocation].
 type FlagOf[T FlagValue] struct {
+	kind       FlagKind
 	name       string
 	shorthand  string
 	usage      string
@@ -133,24 +138,24 @@ func Complete(c Completion) FlagOption {
 
 // BoolFlag returns the handle of a bool flag, which defaults to false.
 func BoolFlag(name, usage string, opts ...FlagOption) *FlagOf[bool] {
-	return newFlag[bool](name, usage, opts)
+	return newFlag[bool](BoolKind, name, usage, opts)
 }
 
 // StringFlag returns the handle of a string flag, which defaults to "".
 func StringFlag(name, usage string, opts ...FlagOption) *FlagOf[string] {
-	return newFlag[string](name, usage, opts)
+	return newFlag[string](StringKind, name, usage, opts)
 }
 
 // IntFlag returns the handle of an int flag, which defaults to 0.
 func IntFlag(name, usage string, opts ...FlagOption) *FlagOf[int] {
-	return newFlag[int](name, usage, opts)
+	return newFlag[int](IntKind, name, usage, opts)
 }
 
 // DurationFlag returns the handle of a [time.Duration] flag, which defaults to 0. Its value is
 // written as [time.ParseDuration] reads it: 30s, 2m, 1h30m. Its default is written
 // Default(30*time.Second): Default(30) infers an int and is reported by [Command.Validate].
 func DurationFlag(name, usage string, opts ...FlagOption) *FlagOf[time.Duration] {
-	return newFlag[time.Duration](name, usage, opts)
+	return newFlag[time.Duration](DurationKind, name, usage, opts)
 }
 
 // StringSliceFlag returns the handle of a []string flag, which defaults to nil. The flag is
@@ -158,18 +163,27 @@ func DurationFlag(name, usage string, opts ...FlagOption) *FlagOf[time.Duration]
 // CSV record, so a value containing a comma is written in double quotes (--files '"a,b"' is one
 // element) and an unbalanced quote is a parse error. An unset or empty value is nil; a caller
 // tests len, not nil. Every slice the handle returns is a copy, so changing it changes neither
-// the default nor the value of another invocation.
+// the default nor the value of another invocation. For one literal value per occurrence, see
+// [StringArrayFlag].
 func StringSliceFlag(name, usage string, opts ...FlagOption) *FlagOf[[]string] {
-	return newFlag[[]string](name, usage, opts)
+	return newFlag[[]string](StringSliceKind, name, usage, opts)
+}
+
+// StringArrayFlag returns the handle of a repeatable []string flag, which defaults to nil.
+// Each occurrence adds one value verbatim, including commas, quotes and empty strings. For
+// example, --header a,b --header c gives []string{"a,b", "c"}. The first occurrence replaces
+// the default. For comma-separated values, see [StringSliceFlag].
+func StringArrayFlag(name, usage string, opts ...FlagOption) *FlagOf[[]string] {
+	return newFlag[[]string](StringArrayKind, name, usage, opts)
 }
 
 // Int64Flag returns the handle of an int64 flag, which defaults to 0. Its default is written
 // Default(int64(5)): Default(5) infers an int and is reported by [Command.Validate].
 func Int64Flag(name, usage string, opts ...FlagOption) *FlagOf[int64] {
-	return newFlag[int64](name, usage, opts)
+	return newFlag[int64](Int64Kind, name, usage, opts)
 }
 
-func newFlag[T FlagValue](name, usage string, opts []FlagOption) *FlagOf[T] {
+func newFlag[T FlagValue](kind FlagKind, name, usage string, opts []FlagOption) *FlagOf[T] {
 	var cfg flagConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -177,6 +191,7 @@ func newFlag[T FlagValue](name, usage string, opts []FlagOption) *FlagOf[T] {
 		}
 	}
 	f := &FlagOf[T]{
+		kind:       kind,
 		name:       name,
 		shorthand:  cfg.shorthand,
 		usage:      usage,
@@ -256,24 +271,8 @@ func (f *FlagOf[T]) Default() T { return clone(f.def) }
 // nil when empty.
 func (f *FlagOf[T]) DefaultValue() any { return clone(f.def) }
 
-// Kind returns the kind matching T.
-func (f *FlagOf[T]) Kind() FlagKind {
-	switch any(f.def).(type) {
-	case bool:
-		return BoolKind
-	case string:
-		return StringKind
-	case int:
-		return IntKind
-	case time.Duration:
-		return DurationKind
-	case []string:
-		return StringSliceKind
-	default:
-		// int64 is the only remaining member of the FlagValue union.
-		return Int64Kind
-	}
-}
+// Kind returns the flag's kind. StringSliceKind and StringArrayKind both hold []string.
+func (f *FlagOf[T]) Kind() FlagKind { return f.kind }
 
 // problems reports an invalid name, an invalid shorthand, a mistyped default, a completion on a
 // bool flag and a completion function that is nil.

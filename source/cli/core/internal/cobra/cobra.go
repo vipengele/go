@@ -385,6 +385,9 @@ func define(fs *pflag.FlagSet, f spec.Flag) error {
 	case spec.StringSliceKind:
 		def, _ := f.DefaultValue().([]string)
 		fs.StringSliceP(f.Name(), f.Shorthand(), def, f.Usage())
+	case spec.StringArrayKind:
+		def, _ := f.DefaultValue().([]string)
+		fs.StringArrayP(f.Name(), f.Shorthand(), def, f.Usage())
 	case spec.Int64Kind:
 		def, _ := f.DefaultValue().(int64)
 		fs.Int64P(f.Name(), f.Shorthand(), def, f.Usage())
@@ -424,6 +427,18 @@ func read(fs *pflag.FlagSet, flags []spec.Flag) (map[string]any, []string, error
 				ss = nil
 			}
 			v = ss
+		case spec.StringArrayKind:
+			// GetStringArray round-trips through CSV, losing a lone empty argument
+			// and changing CRLF to LF. Read the original values instead.
+			flag := fs.Lookup(f.Name())
+			if flag == nil {
+				return nil, nil, fmt.Errorf("missing string array flag --%s", f.Name())
+			}
+			array, ok := flag.Value.(pflag.SliceValue)
+			if !ok {
+				return nil, nil, fmt.Errorf("flag --%s does not hold a string array", f.Name())
+			}
+			v = array.GetSlice()
 		case spec.Int64Kind:
 			v, err = fs.GetInt64(f.Name())
 		default:

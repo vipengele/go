@@ -69,6 +69,11 @@ func TestFlagMetadata(t *testing.T) {
 			wantName: "files", wantUsage: "inputs", wantKind: spec.StringSliceKind, wantDefault: []string(nil),
 		},
 		{
+			name:     "string array with default",
+			flag:     spec.StringArrayFlag("header", "headers", spec.Default([]string{"a,b"})),
+			wantName: "header", wantUsage: "headers", wantKind: spec.StringArrayKind, wantDefault: []string{"a,b"},
+		},
+		{
 			name:     "int64 without options",
 			flag:     spec.Int64Flag("size", "bytes"),
 			wantName: "size", wantUsage: "bytes", wantKind: spec.Int64Kind, wantDefault: int64(0),
@@ -120,7 +125,8 @@ func TestFlagKindString(t *testing.T) {
 		{spec.DurationKind, "duration"},
 		{spec.StringSliceKind, "stringslice"},
 		{spec.Int64Kind, "int64"},
-		{spec.FlagKind(7), "FlagKind(7)"},
+		{spec.StringArrayKind, "stringarray"},
+		{spec.FlagKind(8), "FlagKind(8)"},
 		{spec.FlagKind(0), "FlagKind(0)"},
 	}
 	for _, tc := range tests {

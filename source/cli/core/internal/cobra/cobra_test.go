@@ -250,6 +250,39 @@ func TestRunReadsDurationStringSliceAndInt64Flags(t *testing.T) {
 	}
 }
 
+func TestRunStringArrayFlag(t *testing.T) {
+	header := spec.StringArrayFlag("header", "", spec.Shorthand("H"), spec.Default([]string{"a,b"}))
+	files := spec.StringSliceFlag("files", "")
+	root := &spec.Command{Name: "tool", Flags: []spec.Flag{header, files}}
+	tests := []struct {
+		name string
+		args []string
+		want []string
+		set  bool
+	}{
+		{"default", nil, []string{"a,b"}, false},
+		{"empty argument", []string{"--header="}, []string{""}, true},
+		{"repeated", []string{"-H", "Accept: text/html,text/plain", "--header", `{"a":1,"b":2}`, "-H", "a\r\nb"},
+			[]string{"Accept: text/html,text/plain", `{"a":1,"b":2}`, "a\r\nb"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root.Run = func(_ context.Context, inv *spec.Invocation) error {
+				if got := header.Get(inv); !slices.Equal(got, tt.want) || header.IsSet(inv) != tt.set {
+					t.Errorf("header = %q, set %t; want %q, set %t", got, header.IsSet(inv), tt.want, tt.set)
+				}
+				if got := files.Get(inv); !slices.Equal(got, []string{"a", "b"}) {
+					t.Errorf("files = %q, want two CSV fields", got)
+				}
+				return nil
+			}
+			if _, _, err := run(t, root, append(tt.args, "--files", "a,b")...); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRunStringSliceFlagUnsetIsNil(t *testing.T) {
 	files := spec.StringSliceFlag("files", "")
 	root := &spec.Command{
