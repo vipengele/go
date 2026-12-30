@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2 - 2026-12-30
+
+### Fixes
+
+- **jsonschema:** accept null wherever encoding/json writes it (#869) (bf6aa83)
+
 ## v0.2.1 - 2026-12-19
 
 ### Other changes

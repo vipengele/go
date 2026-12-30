@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.5 - 2026-12-30
+
+### Fixes
+
+- **cli/core:** keep the edit when config edit is interrupted and refuse a linked file (#871) (6b0ec7d)
+- **cli/spec:** quote paths in completion setup instructions (#849) (14cd166)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+
 ## v0.4.4 - 2026-12-26
 
 ### Other changes

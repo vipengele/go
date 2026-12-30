@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2 - 2026-12-30
+
+### Fixes
+
+- **host:** report a failure joined with a stop request or a cancellation (#860) (550debb)
+
 ## v0.2.1 - 2026-12-26
 
 ### Fixes

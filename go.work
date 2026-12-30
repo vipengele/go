@@ -66,6 +66,7 @@ replace (
 	go.vipengele.org/cli/state v0.1.1 => ./source/cli/state
 	go.vipengele.org/cli/state v0.1.2 => ./source/cli/state
 	go.vipengele.org/cli/state v0.1.3 => ./source/cli/state
+	go.vipengele.org/cli/state v0.1.4 => ./source/cli/state
 )
 
 replace (
@@ -74,12 +75,14 @@ replace (
 	go.vipengele.org/commons v0.5.0 => ./source/commons
 	go.vipengele.org/commons v0.6.0 => ./source/commons
 	go.vipengele.org/commons v0.7.0 => ./source/commons
+	go.vipengele.org/commons v0.8.0 => ./source/commons
 )
 
 replace (
 	go.vipengele.org/config v0.2.1 => ./source/config
 	go.vipengele.org/config v0.2.2 => ./source/config
 	go.vipengele.org/config v0.2.3 => ./source/config
+	go.vipengele.org/config v0.2.4 => ./source/config
 )
 
 replace (
@@ -92,6 +95,7 @@ replace (
 	go.vipengele.org/jsonschema v0.1.1 => ./source/jsonschema
 	go.vipengele.org/jsonschema v0.2.0 => ./source/jsonschema
 	go.vipengele.org/jsonschema v0.2.1 => ./source/jsonschema
+	go.vipengele.org/jsonschema v0.2.2 => ./source/jsonschema
 )
 
 replace (
@@ -99,6 +103,7 @@ replace (
 	go.vipengele.org/postgres v0.1.1 => ./source/postgres
 	go.vipengele.org/postgres v0.2.0 => ./source/postgres
 	go.vipengele.org/postgres v0.2.1 => ./source/postgres
+	go.vipengele.org/postgres v0.2.2 => ./source/postgres
 )
 
 replace (
@@ -107,6 +112,7 @@ replace (
 	go.vipengele.org/cli/spec v0.4.2 => ./source/cli/spec
 	go.vipengele.org/cli/spec v0.4.3 => ./source/cli/spec
 	go.vipengele.org/cli/spec v0.4.4 => ./source/cli/spec
+	go.vipengele.org/cli/spec v0.4.5 => ./source/cli/spec
 )
 
 replace (
@@ -115,6 +121,7 @@ replace (
 	go.vipengele.org/httpserver v0.2.0 => ./source/httpserver
 	go.vipengele.org/httpserver v0.3.0 => ./source/httpserver
 	go.vipengele.org/httpserver v0.4.0 => ./source/httpserver
+	go.vipengele.org/httpserver v0.4.1 => ./source/httpserver
 )
 
 replace (
@@ -123,6 +130,7 @@ replace (
 	go.vipengele.org/jobs/core v0.0.3 => ./source/jobs/core
 	go.vipengele.org/jobs/core v0.1.0 => ./source/jobs/core
 	go.vipengele.org/jobs/core v0.2.0 => ./source/jobs/core
+	go.vipengele.org/jobs/core v0.2.1 => ./source/jobs/core
 )
 
 replace (
@@ -131,6 +139,7 @@ replace (
 	go.vipengele.org/resilience v0.3.1 => ./source/resilience
 	go.vipengele.org/resilience v0.3.2 => ./source/resilience
 	go.vipengele.org/resilience v0.3.3 => ./source/resilience
+	go.vipengele.org/resilience v0.3.4 => ./source/resilience
 )
 
 replace (
@@ -140,6 +149,7 @@ replace (
 	go.vipengele.org/cli/core v0.7.1 => ./source/cli/core
 	go.vipengele.org/cli/core v0.8.0 => ./source/cli/core
 	go.vipengele.org/cli/core v0.9.0 => ./source/cli/core
+	go.vipengele.org/cli/core v0.10.0 => ./source/cli/core
 )
 
 replace (
@@ -148,6 +158,7 @@ replace (
 	go.vipengele.org/httpclient v0.2.1 => ./source/httpclient
 	go.vipengele.org/httpclient v0.3.0 => ./source/httpclient
 	go.vipengele.org/httpclient v0.4.0 => ./source/httpclient
+	go.vipengele.org/httpclient v0.5.0 => ./source/httpclient
 )
 
 replace (
@@ -156,6 +167,7 @@ replace (
 	go.vipengele.org/update v0.2.4 => ./source/update
 	go.vipengele.org/update v0.2.5 => ./source/update
 	go.vipengele.org/update v0.2.6 => ./source/update
+	go.vipengele.org/update v0.3.0 => ./source/update
 )
 
 replace (
@@ -164,6 +176,7 @@ replace (
 	go.vipengele.org/daemon v0.5.0 => ./source/daemon
 	go.vipengele.org/daemon v0.6.0 => ./source/daemon
 	go.vipengele.org/daemon v0.7.0 => ./source/daemon
+	go.vipengele.org/daemon v0.8.0 => ./source/daemon
 )
 
 replace (
@@ -171,47 +184,73 @@ replace (
 	go.vipengele.org/telemetry/core v0.0.2 => ./source/telemetry/core
 	go.vipengele.org/telemetry/core v0.1.0 => ./source/telemetry/core
 	go.vipengele.org/telemetry/core v0.2.0 => ./source/telemetry/core
+	go.vipengele.org/telemetry/core v0.2.1 => ./source/telemetry/core
 )
 
 replace (
 	go.vipengele.org/ai/conversational/core v0.1.0 => ./source/ai/conversational/core
 	go.vipengele.org/ai/conversational/core v0.2.0 => ./source/ai/conversational/core
+	go.vipengele.org/ai/conversational/core v0.3.0 => ./source/ai/conversational/core
 )
 
 replace (
 	go.vipengele.org/filestore v0.1.0 => ./source/filestore
 	go.vipengele.org/filestore v0.2.0 => ./source/filestore
+	go.vipengele.org/filestore v0.2.1 => ./source/filestore
 )
 
 replace (
 	go.vipengele.org/httpserver/telemetry v0.1.0 => ./source/httpserver/telemetry
 	go.vipengele.org/httpserver/telemetry v0.2.0 => ./source/httpserver/telemetry
+	go.vipengele.org/httpserver/telemetry v0.2.1 => ./source/httpserver/telemetry
 )
 
 replace (
 	go.vipengele.org/postgres/telemetry v0.1.0 => ./source/postgres/telemetry
 	go.vipengele.org/postgres/telemetry v0.1.1 => ./source/postgres/telemetry
+	go.vipengele.org/postgres/telemetry v0.1.2 => ./source/postgres/telemetry
 )
 
 replace (
 	go.vipengele.org/ai/anthropic v0.1.0 => ./source/ai/anthropic
 	go.vipengele.org/ai/anthropic v0.1.1 => ./source/ai/anthropic
+	go.vipengele.org/ai/anthropic v0.2.0 => ./source/ai/anthropic
 )
 
 replace (
 	go.vipengele.org/httpclient/telemetry v0.1.0 => ./source/httpclient/telemetry
 	go.vipengele.org/httpclient/telemetry v0.2.0 => ./source/httpclient/telemetry
+	go.vipengele.org/httpclient/telemetry v0.2.1 => ./source/httpclient/telemetry
 )
 
 replace (
 	go.vipengele.org/daemon/telemetry v0.0.1 => ./source/daemon/telemetry
 	go.vipengele.org/daemon/telemetry v0.1.0 => ./source/daemon/telemetry
+	go.vipengele.org/daemon/telemetry v0.2.0 => ./source/daemon/telemetry
 )
 
-replace go.vipengele.org/ai/agent/core v0.0.1 => ./source/ai/agent/core
+replace (
+	go.vipengele.org/ai/agent/core v0.0.1 => ./source/ai/agent/core
+	go.vipengele.org/ai/agent/core v0.1.0 => ./source/ai/agent/core
+)
 
-replace go.vipengele.org/host v0.1.0 => ./source/host
+replace (
+	go.vipengele.org/host v0.1.0 => ./source/host
+	go.vipengele.org/host v0.2.0 => ./source/host
+)
 
-replace go.vipengele.org/filestore/s3 v0.1.0 => ./source/filestore/s3
+replace (
+	go.vipengele.org/filestore/s3 v0.1.0 => ./source/filestore/s3
+	go.vipengele.org/filestore/s3 v0.2.0 => ./source/filestore/s3
+)
 
-replace go.vipengele.org/httpserver/openapi v0.1.0 => ./source/httpserver/openapi
+replace (
+	go.vipengele.org/httpserver/openapi v0.1.0 => ./source/httpserver/openapi
+	go.vipengele.org/httpserver/openapi v0.2.0 => ./source/httpserver/openapi
+)
+
+replace go.vipengele.org/keychain v0.1.0 => ./source/keychain
+
+replace go.vipengele.org/github v0.1.0 => ./source/github
+
+replace go.vipengele.org/oauth v0.1.0 => ./source/oauth

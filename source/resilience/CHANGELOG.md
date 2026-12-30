@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.4 - 2026-12-30
+
+### Fixes
+
+- **resilience:** ignore refusals and refuse a breaker that never opens (#862) (6282605)
+- **resilience:** keep time windows valid before the Unix epoch (#846) (f408d36)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+
 ## v0.3.3 - 2026-12-26
 
 ### Other changes

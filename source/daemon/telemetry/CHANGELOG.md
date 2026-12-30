@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.0 - 2026-12-30
+
+### Breaking changes
+
+- **host:** have a service report its status (#842) (74c4b1a)
+
+### Other changes
+
+- Require go.vipengele.org/cli/spec v0.4.5
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/config v0.2.4
+- Require go.vipengele.org/daemon v0.8.0
+- Require go.vipengele.org/host v0.2.0
+- Require go.vipengele.org/httpserver v0.4.1
+- Require go.vipengele.org/telemetry/core v0.2.1
+
 ## v0.1.0 - 2026-12-26
 
 ### Breaking changes

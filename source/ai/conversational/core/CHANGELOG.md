@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0 - 2026-12-30
+
+### Breaking changes
+
+- **ai:** take the shared types from ai/core (#837) (eee70d5)
+
+### Fixes
+
+- **ai/conversational:** name the field of a tool input whose value is refused (#867) (c10ab72)
+
+### Other changes
+
+- Require go.vipengele.org/jsonschema v0.2.2
+
 ## v0.2.0 - 2026-12-26
 
 ### Breaking changes

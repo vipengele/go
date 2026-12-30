@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.1 - 2026-12-30
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/httpclient v0.5.0
+- Require go.vipengele.org/resilience v0.3.4
+- Require go.vipengele.org/telemetry/core v0.2.1
+
 ## v0.2.0 - 2026-12-26
 
 ### Breaking changes

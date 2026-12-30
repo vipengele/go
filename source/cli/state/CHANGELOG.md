@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.4 - 2026-12-30
+
+### Fixes
+
+- **cli/core:** keep the edit when config edit is interrupted and refuse a linked file (#871) (6b0ec7d)
+
 ## v0.1.3 - 2026-12-26
 
 ### Fixes

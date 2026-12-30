@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 - 2026-12-30
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+
 ## v0.2.0 - 2026-12-26
 
 ### Breaking changes

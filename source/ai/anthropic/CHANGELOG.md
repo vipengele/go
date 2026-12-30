@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.2.0 - 2026-12-30
+
+### Breaking changes
+
+- **ai:** take the shared types from ai/core (#837) (eee70d5)
+
+### Fixes
+
+- **ai/anthropic:** drop a tool call cut off before its first input (#861) (1e8c679)
+
+### Other changes
+
+- Require go.vipengele.org/ai/conversational/core v0.3.0
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/httpclient v0.5.0
+- Require go.vipengele.org/jsonschema v0.2.2
+- Require go.vipengele.org/resilience v0.3.4
+
 ## v0.1.1 - 2026-12-26
 
 ### Other changes

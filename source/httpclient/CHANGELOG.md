@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.0 - 2026-12-30
+
+### Features
+
+- **httpclient:** let a caller classify what is retried, and never resend a refused redirect (#859) (14152ca)
+
+### Fixes
+
+- **httpclient:** send the valid token while its replacement is obtained (#864) (35983be)
+- **httpclient:** bound upgraded connections and keep trailers under a timeout policy (#863) (c72163c)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/resilience v0.3.4
+
 ## v0.4.0 - 2026-12-26
 
 ### Breaking changes

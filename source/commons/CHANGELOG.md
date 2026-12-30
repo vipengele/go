@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.0 - 2026-12-30
+
+### Features
+
+- add the native app sign-in and the macOS keychain projects (#886) (7b867ae)
+
+### Other changes
+
+- **commons:** run the slowest redaction tests in parallel (#856) (7a32b0f)
+- **commons:** point raw output at a redacting writer of its own (#841) (ef7fac6)
+
 ## v0.7.0 - 2026-12-26
 
 ### Breaking changes

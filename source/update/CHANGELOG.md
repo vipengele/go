@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.0 - 2026-12-30
+
+### Features
+
+- **github:** read releases and download their assets (#880) (c42019c)
+
+### Fixes
+
+- **update:** keep root from reading the state another account owns (#850) (7144703)
+- **update:** keep the executable's owner and group across an install (#847) (ca53614)
+- **daemon:** let a system service update its own binary under systemd's sandbox (#844) (518c793)
+- **update:** keep root from writing state in a user's directory (#835) (b0aa0b2)
+
+### Other changes
+
+- Require go.vipengele.org/cli/spec v0.4.5
+- Require go.vipengele.org/cli/state v0.1.4
+- Require go.vipengele.org/commons v0.8.0
+
 ## v0.2.6 - 2026-12-26
 
 ### Other changes

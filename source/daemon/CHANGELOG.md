@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.8.0 - 2026-12-30
+
+### Breaking changes
+
+- **daemon:** restore an update that a service without write access cannot roll back (#852) (908fc76)
+- **host:** have a service report its status (#842) (74c4b1a)
+
+### Features
+
+- add the native app sign-in and the macOS keychain projects (#886) (7b867ae)
+
+### Fixes
+
+- **host:** report a failure joined with a stop request or a cancellation (#860) (550debb)
+- **update:** keep root from reading the state another account owns (#850) (7144703)
+- **daemon:** let a system service update its own binary under systemd's sandbox (#844) (518c793)
+- **daemon:** wait out a launchd unload that is still in progress (#840) (45a36e3)
+- **update:** keep root from writing state in a user's directory (#835) (b0aa0b2)
+
+### Other changes
+
+- Require go.vipengele.org/cli/spec v0.4.5
+- Require go.vipengele.org/cli/state v0.1.4
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/config v0.2.4
+- Require go.vipengele.org/host v0.2.0
+- Require go.vipengele.org/httpserver v0.4.1
+- Require go.vipengele.org/update v0.3.0
+
 ## v0.7.0 - 2026-12-26
 
 ### Breaking changes

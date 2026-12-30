@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.4 - 2026-12-30
+
+### Fixes
+
+- **config:** seed a file that loads and report every removed key with its hint (#868) (559836f)
+
 ## v0.2.3 - 2026-12-26
 
 ### Other changes

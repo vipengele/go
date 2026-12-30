@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.10.0 - 2026-12-30
+
+### Breaking changes
+
+- **cli/core:** run an app as a task of a host (#838) (bb99538)
+
+### Fixes
+
+- **cli/core:** keep the edit when config edit is interrupted and refuse a linked file (#871) (6b0ec7d)
+- **cli/core:** write the stack of a panic before raising it again (#866) (9208438)
+- **host:** report a failure joined with a stop request or a cancellation (#860) (550debb)
+
+### Other changes
+
+- **cli/core:** report the status of the services the tests host (#845) (b6147f0)
+- Require go.vipengele.org/cli/spec v0.4.5
+- Require go.vipengele.org/cli/state v0.1.4
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/config v0.2.4
+- Require go.vipengele.org/host v0.2.0
+
 ## v0.9.0 - 2026-12-26
 
 ### Breaking changes

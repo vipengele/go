@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.1 - 2026-12-30
+
+### Fixes
+
+- **httpserver:** answer the error when a hijack or flush sent nothing (#865) (0fa25d6)
+
+### Other changes
+
+- Require go.vipengele.org/commons v0.8.0
+- Require go.vipengele.org/config v0.2.4
+- Require go.vipengele.org/host v0.2.0
+
 ## v0.4.0 - 2026-12-26
 
 ### Breaking changes
