@@ -3,6 +3,7 @@ package oauth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -323,6 +324,40 @@ func TestSignInEndsWithItsContext(t *testing.T) {
 		}
 
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A browser sends the callback the cookies of every application on 127.0.0.1.
+func TestSignInTakesACallbackWithLargeCookies(t *testing.T) {
+	_, err := newProvider(t).client(t).SignIn(testContext(t), func(ctx context.Context, authorizationURL string) error {
+		redirect, _, err := get(authorizationURL, false)
+		if err != nil {
+			return err
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, redirect.Header.Get("Location"), nil)
+		if err != nil {
+			return err
+		}
+
+		req.Header.Set("Cookie", "session="+strings.Repeat("a", 32<<10))
+
+		resp, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(req)
+		if err != nil {
+			return err
+		}
+
+		_ = resp.Body.Close()
+
+		// An error ends the sign-in at once, which would otherwise wait for a callback that was refused.
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("the callback got status %d", resp.StatusCode)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

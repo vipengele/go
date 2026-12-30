@@ -20,8 +20,9 @@ const (
 	// stay idle. Without it, any account of the machine can hold silent connections for the whole sign-in.
 	callbackConnTimeout = 5 * time.Second
 	// callbackHeaderBytes bounds the request line and headers, which hold the callback URL and the
-	// cookies of 127.0.0.1.
-	callbackHeaderBytes = 16 << 10
+	// cookies of 127.0.0.1. A browser sends there the cookies of every local application, on any port,
+	// and a bound below their size fails the sign-in.
+	callbackHeaderBytes = 64 << 10
 )
 
 // SignIn signs a person in through their browser and returns the Tokens. It waits for them until ctx
