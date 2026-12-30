@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.vipengele.org/ai/conversational/core"
 	"go.vipengele.org/ai/core"
@@ -72,6 +73,59 @@ func TestScriptError(t *testing.T) {
 	resp, err := conversational.Complete(context.Background(), m, userRequest())
 	if !errors.Is(err, boom) || resp == nil {
 		t.Errorf("resp = %v, err = %v", resp, err)
+	}
+}
+
+func TestDoneContextStillTakesTheScript(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+
+	m := New(t, TextReply("one"), TextReply("two"), TextReply("three"))
+	for _, ctx := range []context.Context{cancelled, expired} {
+		resp, err := conversational.Complete(ctx, m, userRequest())
+		var ce *ai.Error
+		if resp != nil || !errors.As(err, &ce) || ce.Kind != ai.Other || !errors.Is(err, ctx.Err()) {
+			t.Errorf("got (%v, %v), want no response and Other wrapping %v", resp, err, ctx.Err())
+		}
+	}
+	resp, err := conversational.Complete(t.Context(), m, userRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resp.Message.Content[0].(ai.Text).Text; got != "three" {
+		t.Errorf("text = %q, want three", got)
+	}
+	if got := len(m.Requests()); got != 3 {
+		t.Errorf("recorded %d requests, want 3", got)
+	}
+}
+
+func TestCancellationStopsBeforeTheNextEventOrError(t *testing.T) {
+	reply := TextReply("hi")
+	for _, script := range []Script{reply, {Events: reply.Events[:1], Err: &ai.Error{Kind: ai.Overloaded}}} {
+		ctx, cancel := context.WithCancel(t.Context())
+		m := New(t, script)
+		n := 0
+		for ev, err := range m.Stream(ctx, userRequest()) {
+			n++
+			if n == 1 {
+				if _, ok := ev.(conversational.MessageStart); !ok || err != nil {
+					t.Errorf("first item = (%v, %v), want a MessageStart", ev, err)
+				}
+				cancel()
+				continue
+			}
+			var ce *ai.Error
+			if ev != nil || !errors.As(err, &ce) || ce.Kind != ai.Other || !errors.Is(err, context.Canceled) {
+				t.Errorf("item %d = (%v, %v), want only Other wrapping context.Canceled", n, ev, err)
+			}
+		}
+		cancel()
+		if n != 2 {
+			t.Errorf("yielded %d items, want 2", n)
+		}
 	}
 }
 

@@ -69,8 +69,10 @@ func New(t testing.TB, scripts ...Script) *Model {
 
 // Stream records req and takes the next script when it is called, not when the returned sequence runs, so
 // the n-th call gets scripts[n] whatever order the sequences are ranged in. A request that fails
-// Request.Validate yields that error alone and uses no script.
-func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
+// Request.Validate yields that error alone and uses no script. A cancelled or expired context still
+// takes a script. In place of the next event or scripted error, Stream yields an *ai.Error of kind
+// ai.Other wrapping ctx.Err() and stops.
+func (m *Model) Stream(ctx context.Context, req conversational.Request) iter.Seq2[conversational.Event, error] {
 	m.mu.Lock()
 	m.requests = append(m.requests, req)
 	if err := req.Validate(); err != nil {
@@ -90,11 +92,19 @@ func (m *Model) Stream(_ context.Context, req conversational.Request) iter.Seq2[
 
 	return func(yield func(conversational.Event, error) bool) {
 		for _, ev := range s.Events {
+			if ctx.Err() != nil {
+				break
+			}
 			if !yield(ev, nil) {
 				return
 			}
+			if _, done := ev.(conversational.MessageStop); done {
+				return
+			}
 		}
-		if s.Err != nil {
+		if err := ctx.Err(); err != nil {
+			yield(nil, &ai.Error{Kind: ai.Other, Err: err})
+		} else if s.Err != nil {
 			yield(nil, s.Err)
 		}
 	}
