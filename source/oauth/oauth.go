@@ -176,7 +176,7 @@ func checkEndpoint(field, raw string) error {
 // Tokens are what the provider issued.
 //
 // Formatting or marshalling Tokens, alone or in an exported field, writes a placeholder in their place,
-// so a program that stores a token reads its field and does not persist the struct as JSON. The tokens
+// so a program that stores a token reads its field and does not persist the struct as JSON or with encoding/gob. The tokens
 // are written where the standard library does not call the methods of a value: Tokens in an unexported
 // field of a struct that is formatted or logged, and ones formatted with %p.
 type Tokens struct {
