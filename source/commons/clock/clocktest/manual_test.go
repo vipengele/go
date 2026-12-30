@@ -156,7 +156,10 @@ func TestAdvanceInterleavesTimersAndSleepsInDeadlineOrder(t *testing.T) {
 	var woken bool
 	c.AfterFunc(3*time.Second, func() {
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Sleep() = %v, want nil", err)
+			}
 			woken = true
 		case <-time.After(waitLimit):
 		}

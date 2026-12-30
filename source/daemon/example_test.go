@@ -258,8 +258,7 @@ func serveHealth(ctx context.Context) error {
 		select {
 		case <-probeCtx.Done():
 			stop()
-			<-runErr
-			return probeCtx.Err()
+			return errors.Join(probeCtx.Err(), <-runErr)
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -268,8 +267,7 @@ func serveHealth(ctx context.Context) error {
 	for _, path := range endpoints {
 		if err := show(path); err != nil {
 			stop()
-			<-runErr
-			return err
+			return errors.Join(err, <-runErr)
 		}
 	}
 
@@ -278,8 +276,7 @@ func serveHealth(ctx context.Context) error {
 	for _, path := range endpoints {
 		if err := show(path); err != nil {
 			stop()
-			<-runErr
-			return err
+			return errors.Join(err, <-runErr)
 		}
 	}
 

@@ -405,7 +405,10 @@ func TestTheUpdateGuardCompanionBootsNothingOnceStopped(t *testing.T) {
 	stopped := make(chan error, 1)
 	go func() { stopped <- boot.Stop(t.Context()) }()
 	select {
-	case <-stopped:
+	case err := <-stopped:
+		if err != nil {
+			t.Errorf("Stop after a refused Start = %v, want nil", err)
+		}
 	case <-time.After(time.Minute):
 		t.Fatal("Stop after a refused Start did not return")
 	}
