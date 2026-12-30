@@ -108,7 +108,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		cfg: cfg,
 		// A Transport of its own, since any package can replace http.DefaultTransport with one that logs.
 		transport: httpclient.NewClientEngine(&http.Client{
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment},
+			Transport: defaultTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -124,6 +124,17 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	}
 
 	return c, nil
+}
+
+// defaultTransport bounds the connect and the TLS handshake. ForceAttemptHTTP2 keeps HTTP/2, which
+// net/http leaves off under a DialContext of the caller's own.
+func defaultTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
 }
 
 // Format writes a placeholder, because a Client holds the client secret.

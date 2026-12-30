@@ -24,6 +24,9 @@ const maxResponseBytes = 1 << 20
 // *httpclient.TokenEndpointError. A provider that replaces refresh tokens can do so in an answer that
 // is unusable otherwise: the RefreshToken returned beside an error is then the new one, and the other
 // fields are empty. It is refreshToken when the answer held none.
+//
+// ctx bounds the whole call and should carry a deadline: under the default Transport, an answer that
+// stalls after the TLS handshake is bounded by ctx alone.
 func (c *Client) Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	t, err := c.requestTokens(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -39,6 +42,9 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (Tokens, erro
 // Revoke ends token, an access or a refresh token (RFC 7009). Providers commonly end the whole grant
 // with its refresh token. A refusal is a *httpclient.TokenRefusedError and any other failure a
 // *httpclient.TokenEndpointError; without a Config.RevocationURL it is a *ConfigError.
+//
+// ctx bounds the whole call and should carry a deadline: under the default Transport, an answer that
+// stalls after the TLS handshake is bounded by ctx alone.
 func (c *Client) Revoke(ctx context.Context, token string) error {
 	if c.cfg.RevocationURL == "" {
 		return &ConfigError{Field: "RevocationURL", Reason: "is empty"}
