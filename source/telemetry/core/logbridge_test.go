@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -178,6 +179,47 @@ func TestLogHandlerAttributesAndGroups(t *testing.T) {
 
 	if got := tree(kvs); !reflect.DeepEqual(got, want) {
 		t.Errorf("attributes = %v, want %v", got, want)
+	}
+}
+
+type panickingLogError struct{}
+
+func (*panickingLogError) Error() string { panic("cannot render") }
+
+type formattedLogError struct{}
+
+func (formattedLogError) Error() string { return "message" }
+
+func (formattedLogError) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte("formatted")) }
+
+func TestLogHandlerErrorAttributes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"typed nil", (*panickingLogError)(nil), "<nil>"},
+		{"panic", &panickingLogError{}, "!PANIC: cannot render"},
+		{"formatter", formattedLogError{}, "message"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tel, exp := recordingLogs(t)
+			logger := slog.New(NewLogHandler(tel)).With("bound", tc.err)
+			logger.Error("msg", "record", tc.err)
+
+			if len(exp.records) != 1 {
+				t.Fatalf("records = %d, want 1", len(exp.records))
+			}
+
+			attrs := attrsOf(exp.records[0])
+			for _, key := range []string{"bound", "record"} {
+				if got := attrs[key].AsString(); got != tc.want {
+					t.Errorf("%s = %q, want %q", key, got, tc.want)
+				}
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"reflect"
 	"slices"
 	"time"
 
@@ -296,9 +297,27 @@ func value(v slog.Value) attribute.Value {
 		case []byte:
 			return attribute.ByteSliceValue(x)
 		case error:
-			return attribute.StringValue(x.Error())
+			return attribute.StringValue(logErrorMessage(x))
 		default:
 			return attribute.StringValue(fmt.Sprintf("%+v", x))
 		}
 	}
+}
+
+// logErrorMessage uses the error's own message even when it implements fmt.Formatter.
+// If Error panics, match the text and JSON handlers in log/slog.
+func logErrorMessage(err error) (message string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if v := reflect.ValueOf(err); v.Kind() == reflect.Pointer && v.IsNil() {
+				message = "<nil>"
+
+				return
+			}
+
+			message = fmt.Sprintf("!PANIC: %v", r)
+		}
+	}()
+
+	return err.Error()
 }
