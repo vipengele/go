@@ -220,6 +220,20 @@ func TestConcurrentUse(t *testing.T) {
 	}
 }
 
+func TestResponseBodyReadFailsAfterClose(t *testing.T) {
+	tr := httpclienttest.New(t, httpclienttest.Respond(200, "payload"))
+	resp, err := tr.RoundTrip(newReq(t, http.MethodGet, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(resp.Body); len(b) != 0 || !errors.Is(err, http.ErrBodyReadAfterClose) {
+		t.Fatalf("read after Close = %q, %v, want no bytes and http.ErrBodyReadAfterClose", b, err)
+	}
+}
+
 func TestResponseBodyReadFailsOnceTheRequestContextEnds(t *testing.T) {
 	tr := httpclienttest.New(t, httpclienttest.Respond(200, "payload"))
 	ctx, cancel := context.WithCancel(context.Background())

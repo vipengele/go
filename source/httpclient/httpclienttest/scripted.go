@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -29,7 +30,7 @@ func Header(key, value string) StepOption {
 
 // Respond is a Step that returns a response with the given status and body. Each call that
 // consumes the step gets its own response, whose Body is a fresh in-memory reader of the body and
-// whose Request is the request that was sent.
+// whose Request is the request that was sent. Closing the Body makes later reads fail.
 func Respond(status int, body string, opts ...StepOption) Step {
 	s := Step{status: status, header: http.Header{}, body: body}
 	for _, opt := range opts {
@@ -57,21 +58,27 @@ func (s Step) response(req *http.Request) *http.Response {
 	}
 }
 
-// ctxBody is an in-memory response body whose Read fails with the request context's error once the
-// context has ended.
+// ctxBody is an in-memory response body that honours cancellation and Close.
 type ctxBody struct {
 	io.Reader
-	ctx context.Context
+	ctx    context.Context
+	closed atomic.Bool
 }
 
 func (b *ctxBody) Read(p []byte) (int, error) {
 	if err := b.ctx.Err(); err != nil {
 		return 0, err
 	}
+	if b.closed.Load() {
+		return 0, http.ErrBodyReadAfterClose
+	}
 	return b.Reader.Read(p)
 }
 
-func (*ctxBody) Close() error { return nil }
+func (b *ctxBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
 
 // A Transport replays its Steps in order, one per call, and records the requests it receives. It
 // is safe for concurrent use; under concurrency the steps are handed out in the order the calls
@@ -80,7 +87,8 @@ func (*ctxBody) Close() error { return nil }
 // It meets the obligations of httpclient.Transport: it never modifies the request beyond reading
 // and closing its body, and it does not return a response for a request whose context has ended.
 // A response body it returns is an in-memory reader whose Read returns the request context's error
-// once the context has ended.
+// once the context has ended. While the context is live, reading a closed body returns
+// http.ErrBodyReadAfterClose.
 type Transport struct {
 	tb    testing.TB
 	steps []Step
