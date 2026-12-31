@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -30,12 +32,14 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// Option configures what a Config does not hold: the credentials a collector requires, the writer of
-// the stdout exporter and the sink of export errors.
+// Option configures what a Config does not hold, such as resource attributes, the credentials a
+// collector requires, the writer of the stdout exporter and the sink of export errors.
 type Option func(*options)
 
 // options is what the Options given to New set.
 type options struct {
+	resourceAttributes []attribute.KeyValue
+
 	headers      map[string]string
 	writer       io.Writer
 	errorHandler func(error)
@@ -46,6 +50,17 @@ type options struct {
 	// httpClients builds the clients of the OTLP/HTTP exporters; buildExporters sets it for
 	// ExporterOTLPHTTP.
 	httpClients *httpClients
+}
+
+// WithResourceAttributes adds attributes to the resource shared by traces, metrics and logs.
+// It copies attrs. Later values for a key override earlier ones and the SDK defaults, including
+// OTEL_RESOURCE_ATTRIBUTES. Config.ServiceName always sets service.name.
+func WithResourceAttributes(attrs ...attribute.KeyValue) Option {
+	attrs = slices.Clone(attrs)
+
+	return func(o *options) {
+		o.resourceAttributes = append(o.resourceAttributes, attrs...)
+	}
 }
 
 // WithHeaders sets the headers sent with every OTLP export, such as the credentials a collector

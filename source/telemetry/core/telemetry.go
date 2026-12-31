@@ -113,8 +113,10 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Telemetry, error) {
 
 	sink := &exportErrors{handler: o.errorHandler, redact: newRedactor(o.headers)}
 
-	// The service name overrides the one OTEL_SERVICE_NAME or OTEL_RESOURCE_ATTRIBUTES sets.
-	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(semconv.ServiceName(cfg.ServiceName)))
+	// NewSchemaless keeps the last value for a key, so the configured service name wins over
+	// both WithResourceAttributes and the environment.
+	attrs := append(o.resourceAttributes, semconv.ServiceName(cfg.ServiceName))
+	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(attrs...))
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: resource: %w", err)
 	}

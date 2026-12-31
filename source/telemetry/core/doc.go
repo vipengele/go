@@ -6,6 +6,10 @@
 // its error: Span and Go take the function, and Start returns the context and an end function for a
 // span that does not fit one. A slog handler bridges log records to the logger provider.
 //
+// WithResourceAttributes can set service.version and other resource attributes on all three signals.
+// Values set in code take precedence over OTEL_RESOURCE_ATTRIBUTES. Config.ServiceName takes
+// precedence over every other source of service.name.
+//
 // Span, Go and Start copy the execution context node of the context
 // (go.vipengele.org/commons/execctx) onto the span as the attributes execution_context.id,
 // execution_context.chain and execution_context.entry_point, and each property under its key's

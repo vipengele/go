@@ -3,6 +3,7 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -161,6 +162,50 @@ func TestNewStdoutExportsEverySignal(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("stdout output lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestNewResourceAttributesOnEverySignal(t *testing.T) {
+	t.Parallel()
+
+	cfg := validEnabled()
+	cfg.Exporter = ExporterStdout
+
+	attrs := []attribute.KeyValue{attribute.String("service.version", "old"), attribute.Int("workers", 5)}
+	first := WithResourceAttributes(attrs...)
+	attrs[1] = attribute.Int("workers", 9)
+
+	var out lockedBuffer
+	tel, err := New(t.Context(), cfg, WithWriter(&out), first,
+		WithResourceAttributes(attribute.String("service.version", "v1.2.3"), attribute.String("service.name", "ignored")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	emit(t.Context(), tel)
+	if err := tel.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]any{"service.name": cfg.ServiceName, "service.version": "v1.2.3", "workers": float64(5)}
+	var signals int
+	for line := range strings.Lines(out.String()) {
+		var signal struct {
+			Resource map[string]any
+		}
+		if err := json.Unmarshal([]byte(line), &signal); err != nil {
+			t.Fatal(err)
+		}
+		signals++
+		for key, value := range want {
+			if got := signal.Resource[key]; got != value {
+				t.Errorf("resource %s = %v, want %v", key, got, value)
+			}
+		}
+	}
+	if signals != 3 {
+		t.Errorf("got %d signals, want one span, metric and log record", signals)
 	}
 }
 
