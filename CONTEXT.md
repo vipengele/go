@@ -841,6 +841,21 @@ To run a function under a new **Security context** whose **Principal** is anothe
 current one. Only a system actor may do it: a user never changes who it runs as.
 _Avoid_: impersonate, switch user, sudo
 
+## ID token vocabulary
+
+These name what the `idtoken` project builds: the check of a Google ID token a caller sends
+(ADR-0103).
+
+**ID token**:
+The signed statement Google issues about the account a person or a service signed in as. A server
+checks it; `oauth` obtains one and checks nothing.
+_Avoid_: access token (it names no account to the server), JWT (the format)
+
+**Allowed address**:
+The one email address whose ID token is admitted. While it, or the client ids a token may be issued
+to, is unset, nobody is admitted.
+_Avoid_: allow list, whitelist
+
 ## Telemetry vocabulary
 
 These name what the `telemetry` projects build: the setup of tracing, metrics and logs for one process,

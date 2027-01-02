@@ -6,7 +6,8 @@ ordered chain of error handlers, the envelope the fallback), the rest standing, 
 ADR-0049. Its Authenticator clause is amended by
 `0095-a-security-context-names-who-work-runs-as-and-the-code-that-authenticated-it-establishes-one.md`,
 which has an authenticator name the Principal a request runs as. Its Unauthenticated paths clause is
-amended by ADR-0067, which lets the handler decide per request. It decides the HTTP hardening that
+amended by ADR-0067, which lets the handler decide per request. ADR-0103 lets an authenticator's error
+be answered 403 or 503. It decides the HTTP hardening that
 `docs/adr/0021-a-runner-starts-when-ready-and-reports-its-exit-through-done.md` leaves out. The
 health endpoints of
 `docs/adr/0025-health-is-checked-on-demand-with-distinct-liveness-and-readiness.md` stand.
