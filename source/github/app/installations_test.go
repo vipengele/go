@@ -102,20 +102,32 @@ func TestRepositoryInstallationRefusesWhatIsNoName(t *testing.T) {
 }
 
 func TestTheReadsOfInstallationsWaitUnderTheCallersCeiling(t *testing.T) {
-	var limited sync.Once
+	limitedOnce := func(body string) http.HandlerFunc {
+		var limited sync.Once
 
-	s := newAPI(t, map[string]http.HandlerFunc{lookupLine: func(w http.ResponseWriter, r *http.Request) {
-		handler := answer(200, `{"id":7}`)
+		return func(w http.ResponseWriter, r *http.Request) {
+			handler := answer(200, body)
 
-		limited.Do(func() {
-			w.Header().Set("Retry-After", "0")
+			limited.Do(func() {
+				w.Header().Set("Retry-After", "0")
 
-			handler = answer(429, "")
-		})
-		handler(w, r)
-	}})
+				handler = answer(429, "")
+			})
+			handler(w, r)
+		}
+	}
 
-	if _, err := newApp(t, newKey(t), s.URL).RepositoryInstallation(t.Context(), "o", "r"); err != nil {
+	s := newAPI(t, map[string]http.HandlerFunc{
+		lookupLine: limitedOnce(`{"id":7}`),
+		listLine:   limitedOnce(`[{"id":7}]`),
+	})
+	a := newApp(t, newKey(t), s.URL)
+
+	if _, err := a.RepositoryInstallation(t.Context(), "o", "r"); err != nil {
+		t.Error(err)
+	}
+
+	if _, err := a.Installations(t.Context(), github.ListOptions{}); err != nil {
 		t.Error(err)
 	}
 }
