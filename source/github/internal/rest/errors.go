@@ -15,6 +15,16 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrForbidden matches a *StatusError of status 403 that is not a rate limit.
 	ErrForbidden = errors.New("forbidden")
+	// ErrSuspended matches a *StatusError of status 403 that says the installation of a GitHub App is
+	// suspended. The error matches ErrForbidden too, so ErrSuspended is tested first.
+	ErrSuspended = errors.New("the installation is suspended")
+)
+
+// The messages of a 403 for a suspended installation: the first answers the exchange for an
+// installation token, the second a call with a token already held.
+const (
+	suspendedExchangeMessage = "This installation has been suspended"
+	suspendedCallMessage     = "This GitHub App installation is currently suspended."
 )
 
 // A StatusError is an answer of GitHub with a status of 300 or above, or the 200 to a GraphQL query
@@ -32,7 +42,7 @@ type StatusError struct {
 	// Details are the entries of the errors array of the body.
 	Details []ErrorDetail
 
-	// rateLimited keeps the 403 a RateLimitError wraps from matching ErrForbidden.
+	// rateLimited keeps the 403 a RateLimitError wraps from matching ErrForbidden and ErrSuspended.
 	rateLimited bool
 }
 
@@ -65,13 +75,15 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("github: %s %s: status %d: %s", e.Method, e.Path, e.StatusCode, message)
 }
 
-// Is reports whether e is what target, ErrNotFound or ErrForbidden, names.
+// Is reports whether e is what target, ErrNotFound, ErrForbidden or ErrSuspended, names.
 func (e *StatusError) Is(target error) bool {
 	switch target {
 	case ErrNotFound:
 		return e.StatusCode == http.StatusNotFound
 	case ErrForbidden:
 		return e.StatusCode == http.StatusForbidden && !e.rateLimited
+	case ErrSuspended:
+		return e.Is(ErrForbidden) && (e.Message == suspendedExchangeMessage || e.Message == suspendedCallMessage)
 	default:
 		return false
 	}

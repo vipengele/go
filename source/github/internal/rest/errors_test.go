@@ -69,16 +69,26 @@ func TestStatusErrorMessage(t *testing.T) {
 }
 
 func TestErrorKinds(t *testing.T) {
+	const suspended = `{"message":"This GitHub App installation is currently suspended."}`
+
 	tests := map[string]struct {
 		answer                                     http.HandlerFunc
 		notFound, forbidden, rejected, rateLimited bool
+		suspended                                  bool
 	}{
 		"300":              {answer: answer(300, "")},
 		"404":              {answer: answer(404, ""), notFound: true},
 		"403":              {answer: answer(403, ""), forbidden: true},
 		"rate-limited 403": {answer: answer(403, "", "Retry-After", "5"), rateLimited: true},
 		"401":              {answer: answer(401, ""), rejected: true},
-		"500":              {answer: answer(500, "")},
+		"suspended":        {answer: answer(403, suspended), forbidden: true, suspended: true},
+		"403 with another message": {
+			answer:    answer(403, `{"message":"Resource not accessible by integration"}`),
+			forbidden: true,
+		},
+		"rate-limited, suspended message": {answer: answer(403, suspended, "Retry-After", "5"), rateLimited: true},
+		"suspended message on a 404":      {answer: answer(404, suspended), notFound: true},
+		"500":                             {answer: answer(500, "")},
 	}
 
 	for name, tt := range tests {
@@ -105,6 +115,10 @@ func TestErrorKinds(t *testing.T) {
 
 				if errors.Is(err, ErrNotFound) != tt.notFound || errors.Is(err, ErrForbidden) != tt.forbidden {
 					t.Errorf("err = %v matches the wrong sentinel", err)
+				}
+
+				if errors.Is(err, ErrSuspended) != tt.suspended {
+					t.Errorf("err = %v: errors.Is(err, ErrSuspended) = %t", err, !tt.suspended)
 				}
 
 				if errors.As(err, &rejected) != (tt.rejected && c.authenticated) {

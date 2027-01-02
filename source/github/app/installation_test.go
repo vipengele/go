@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -727,6 +728,19 @@ func TestAFailedExchangeReachesTheCallerAtOnce(t *testing.T) {
 				t.Errorf("%s, %s: requests = %q", name, line, got)
 			}
 		}
+	}
+}
+
+func TestAnExchangeForASuspendedInstallationIsErrSuspended(t *testing.T) {
+	s := newAPI(t, map[string]http.HandlerFunc{
+		lookupLine: answer(200, `{"id":7}`),
+		tokenLine:  answer(403, `{"message":"This installation has been suspended"}`),
+	})
+	c := newClient(t, newInstallation(t, newApp(t, newKey(t), s.URL)))
+
+	err := read(t.Context(), c)
+	if !errors.Is(err, github.ErrSuspended) || !strings.Contains(err.Error(), "no installation token: ") {
+		t.Errorf("err = %v", err)
 	}
 }
 
