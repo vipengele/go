@@ -1,10 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -38,6 +40,31 @@ func newInstallation(t *testing.T, a *App, opts ...InstallationOption) *Installa
 	}
 
 	return i
+}
+
+func newInstallationByID(t *testing.T, a *App, opts ...InstallationOption) *Installation {
+	t.Helper()
+
+	i, err := a.InstallationByID(7, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return i
+}
+
+// A naming is a way to name the installation 7.
+type naming struct {
+	installation func(*testing.T, *App, ...InstallationOption) *Installation
+	// exchange is the requests of one exchange for its token.
+	exchange []string
+}
+
+func namings() map[string]naming {
+	return map[string]naming{
+		"by repository": {newInstallation, []string{lookupLine, tokenLine}},
+		"by ID":         {newInstallationByID, []string{tokenLine}},
+	}
 }
 
 func TestEachExchangeSignsANewJWTAndLooksUpTheID(t *testing.T) {
@@ -88,17 +115,34 @@ func TestTheRequestForATokenNamesOnlyWhatNarrowsIt(t *testing.T) {
 		`{"permissions":{"contents":"read"}}`: {access},
 		`{"repositories":["r","s"],"permissions":{"contents":"read"}}`: {repositories, access},
 	} {
-		s := newAPI(t, map[string]http.HandlerFunc{
-			lookupLine: answer(200, `{"id":7}`),
-			tokenLine:  answer(201, tokenBody),
-		})
+		for name, by := range namings() {
+			s := newAPI(t, map[string]http.HandlerFunc{
+				lookupLine: answer(200, `{"id":7}`),
+				tokenLine:  issue(clock.System()),
+				readLine:   answer(200, "{}"),
+			})
+			i := by.installation(t, newApp(t, newKey(t), s.URL), opts...)
 
-		if _, err := newInstallation(t, newApp(t, newKey(t), s.URL), opts...).exchange(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+			if err := read(t.Context(), newClient(t, i)); err != nil {
+				t.Fatal(err)
+			}
 
-		if got := s.requests[1].body; got != want {
-			t.Errorf("body = %q, want %q", got, want)
+			for range 2 {
+				if _, _, err := i.Token(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			wantLines := slices.Concat(by.exchange, []string{readLine}, by.exchange, by.exchange)
+			if got := s.lines(); !slices.Equal(got, wantLines) {
+				t.Errorf("%s: requests = %q, want %q", name, got, wantLines)
+			}
+
+			for n, r := range s.requests {
+				if r.line == tokenLine && r.body != want {
+					t.Errorf("%s: request %d: body = %q, want %q", name, n, r.body, want)
+				}
+			}
 		}
 	}
 }
@@ -127,6 +171,20 @@ func TestInstallationRefusesWhatWouldWidenOrMisdirect(t *testing.T) {
 		var config *httpclient.ConfigError
 		if !errors.As(err, &config) {
 			t.Errorf("%s: err = %v, want a *httpclient.ConfigError", name, err)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		id  int64
+		opt InstallationOption
+	}{
+		"an ID of 0":    {0, WithRepositories("r")},
+		"a negative ID": {-7, WithRepositories("r")},
+		"no repository": {7, WithRepositories()},
+		"no permission": {7, WithPermissions(nil)},
+	} {
+		if i, err := a.InstallationByID(tc.id, tc.opt); i != nil || !isA[*httpclient.ConfigError](err) {
+			t.Errorf("by ID, %s: err = %v, want a *httpclient.ConfigError", name, err)
 		}
 	}
 }
@@ -1029,6 +1087,190 @@ func TestWhatHoldsATokenIsFormattedWithoutIt(t *testing.T) {
 	for _, value := range []any{i.filter, c, client, *client, struct{ i Installation }{*i}} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 			assertHoldsNone(t, fmt.Sprintf(verb, value), secretToken, fmt.Sprintf("%x", secretToken))
+		}
+	}
+}
+
+func TestTokenIsNewAtEachCallAndLeavesTheOneHeld(t *testing.T) {
+	for name, by := range namings() {
+		var logged bytes.Buffer
+
+		clk := clocktest.New(start())
+		s := newAPI(t, map[string]http.HandlerFunc{
+			lookupLine: answer(200, `{"id":7}`),
+			tokenLine:  issue(clk),
+			readLine:   answer(200, "{}"),
+		})
+		i := by.installation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk),
+			github.WithLogger(logging.Wrap(
+				slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}), logging.HandlerOptions{}))))
+		c := newClient(t, i)
+
+		expectHeld := func() {
+			t.Helper()
+
+			if err := read(t.Context(), c); err != nil || carried(s) != secretToken+"1" {
+				t.Errorf("%s: the call carries %q, err = %v", name, carried(s), err)
+			}
+		}
+
+		expectHeld()
+
+		for _, want := range []github.Token{secretToken + "2", secretToken + "3"} {
+			clk.Advance(time.Minute)
+
+			token, expiry, err := i.Token(t.Context())
+			if err != nil || token != want || !expiry.Equal(clk.Now().Add(time.Hour)) {
+				t.Errorf("%s: Token() = %q expiring at %v, %v, want %q", name, string(token), expiry, err, string(want))
+			}
+
+			expectHeld()
+		}
+
+		if n := clk.Pending(); n != 0 {
+			t.Errorf("%s: %d timers are left", name, n)
+		}
+
+		if logged.Len() == 0 {
+			t.Errorf("%s: nothing is logged", name)
+		}
+
+		assertHoldsNone(t, logged.String(), secretToken)
+	}
+}
+
+func TestAFailedTokenReturnsAtOnceAndIsNotKept(t *testing.T) {
+	for failure, tc := range map[string]struct {
+		code int
+		body string
+		is   func(error) bool
+	}{
+		"a rate limit": {429, "", isA[*github.RateLimitError]},
+		"a gone installation": {404, "", func(err error) bool {
+			return errors.Is(err, ErrNotInstalled) && errors.Is(err, github.ErrNotFound)
+		}},
+		"a suspended installation": {403, `{"message":"This installation has been suspended"}`, func(err error) bool {
+			return errors.Is(err, github.ErrSuspended)
+		}},
+		"a malformed answer": {201, `{"token":"` + secretToken + `"}`, func(err error) bool { return err != nil }},
+	} {
+		for name, by := range namings() {
+			var failing atomic.Bool
+
+			// The clock stands still, so a wait would never end.
+			clk := clocktest.New(start())
+			issued := issue(clk)
+			s := newAPI(t, map[string]http.HandlerFunc{
+				lookupLine: answer(200, `{"id":7}`),
+				tokenLine: func(w http.ResponseWriter, r *http.Request) {
+					if !failing.Load() {
+						issued(w, r)
+
+						return
+					}
+
+					if tc.code == 429 {
+						w.Header().Set("Retry-After", "60")
+					}
+
+					answer(tc.code, tc.body)(w, r)
+				},
+				readLine: answer(200, "{}"),
+			})
+			i := by.installation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk), github.WithRateLimitCeiling(time.Hour)))
+			c := newClient(t, i)
+
+			if err := read(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+
+			// In these minutes the Filter keeps the error of an exchange of its own.
+			clk.Advance(55 * time.Minute)
+			failing.Store(true)
+
+			before := len(s.lines())
+
+			token, expiry, err := i.Token(t.Context())
+			if token != "" || !expiry.IsZero() || !tc.is(err) || !strings.HasPrefix(err.Error(), "no installation token: ") {
+				t.Errorf("%s, %s: Token() = %q, %v, %v", failure, name, string(token), expiry, err)
+			}
+
+			if got := s.lines()[before:]; !slices.Equal(got, by.exchange) {
+				t.Errorf("%s, %s: requests = %q, want %q", failure, name, got, by.exchange)
+			}
+
+			assertHoldsNone(t, fmt.Sprintf("%v %+v", err, err), secretToken)
+			failing.Store(false)
+
+			if _, _, err := i.Token(t.Context()); err != nil {
+				t.Errorf("%s, %s: the next Token() = %v", failure, name, err)
+			}
+
+			clk.Advance(5 * time.Minute)
+
+			if err := read(t.Context(), c); err != nil || carried(s) != secretToken+"3" {
+				t.Errorf("%s, %s: the next call carries %q, err = %v", failure, name, carried(s), err)
+			}
+		}
+	}
+}
+
+func TestTokenEndsWithItsCallerAndAfterTwoMinutes(t *testing.T) {
+	for end, tc := range map[string]struct {
+		end func(*clocktest.Manual, context.CancelCauseFunc)
+		is  func(error) bool
+	}{
+		"the caller": {
+			func(_ *clocktest.Manual, cancel context.CancelCauseFunc) { cancel(errors.New("the caller's cause")) },
+			func(err error) bool { return errors.Is(err, context.Canceled) },
+		},
+		"two minutes": {
+			func(clk *clocktest.Manual, _ context.CancelCauseFunc) { clk.Advance(2 * time.Minute) },
+			func(err error) bool {
+				return isA[*httpclient.TokenEndpointError](err) && errors.Is(err, context.DeadlineExceeded) &&
+					!errors.Is(err, context.Canceled)
+			},
+		},
+	} {
+		for name, by := range namings() {
+			arrived := make(chan struct{}, 1)
+			clk := clocktest.New(start())
+			s := newAPI(t, map[string]http.HandlerFunc{
+				lookupLine: answer(200, `{"id":7}`),
+				tokenLine: func(_ http.ResponseWriter, r *http.Request) {
+					arrived <- struct{}{}
+
+					<-r.Context().Done()
+				},
+			})
+			// No attempt of the exchange times out by itself.
+			i := by.installation(t, newApp(t, newKey(t), s.URL, github.WithClock(clk), github.WithTimeout(time.Hour)))
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			result := make(chan error, 1)
+
+			go func() {
+				_, _, err := i.Token(ctx)
+				result <- err
+			}()
+
+			select {
+			case <-arrived:
+			case err := <-result:
+				t.Fatalf("%s, %s: err = %v before an exchange", end, name, err)
+			}
+
+			tc.end(clk, cancel)
+
+			if err := <-result; !tc.is(err) || !strings.HasPrefix(err.Error(), "no installation token: ") {
+				t.Errorf("%s, %s: err = %v", end, name, err)
+			}
+
+			cancel(nil)
+
+			if got := s.lines(); !slices.Equal(got, by.exchange) {
+				t.Errorf("%s, %s: requests = %q, want %q", end, name, got, by.exchange)
+			}
 		}
 	}
 }
