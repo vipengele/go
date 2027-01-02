@@ -111,18 +111,12 @@ func WithPermissions(permissions map[string]string) InstallationOption {
 // Installation returns the installation of a on the repository owner/repo. It sends no request.
 // Without an option the token reaches every repository and has every permission of the installation.
 func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Installation, error) {
-	if !isSegment(owner) {
-		return nil, refused("Owner", "is not the name of an account")
+	lookup, err := installationPath(owner, repo)
+	if err != nil {
+		return nil, err
 	}
 
-	if !isSegment(repo) {
-		return nil, refused("Repo", "is not the name of a repository")
-	}
-
-	i := &Installation{
-		app:    a,
-		lookup: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation",
-	}
+	i := &Installation{app: a, lookup: lookup}
 
 	for _, opt := range opts {
 		if err := opt(&i.narrow); err != nil {
@@ -174,6 +168,19 @@ func (i *Installation) Filter(apiURL string) (httpclient.Filter, error) {
 	}
 
 	return i.filter, nil
+}
+
+// installationPath returns the path that answers with the installation of the repository owner/repo.
+func installationPath(owner, repo string) (string, error) {
+	if !isSegment(owner) {
+		return "", refused("Owner", "is not the name of an account")
+	}
+
+	if !isSegment(repo) {
+		return "", refused("Repo", "is not the name of a repository")
+	}
+
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation", nil
 }
 
 // isSegment reports whether name, once escaped, is one segment of a path. A server or proxy can
@@ -318,18 +325,10 @@ func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token,
 
 // lookUpID asks for the id of the installation.
 func (i *Installation) lookUpID(ctx context.Context) (int64, error) {
-	resp, err := i.app.exchanges.Read(ctx, rest.Request{Method: http.MethodGet, Path: i.lookup})
+	info, err := readInstallation(ctx, i.app.exchanges, i.lookup)
 	if err != nil {
-		return 0, notInstalled(err)
+		return 0, err
 	}
 
-	var answer struct {
-		ID int64 `json:"id"`
-	}
-
-	if json.Unmarshal(resp.Body, &answer) != nil || answer.ID <= 0 {
-		return 0, fmt.Errorf("github: GET %s: the answer holds no installation id", i.lookup)
-	}
-
-	return answer.ID, nil
+	return info.ID, nil
 }
