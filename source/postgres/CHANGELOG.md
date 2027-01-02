@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.3 - 2027-01-02
+
+### Other changes
+
+- **deps:** bump github.com/jackc/pgx/v5 from 5.13.0 to 5.14.0 in /source/postgres (#891) (7a00c0f)
+
 ## v0.2.2 - 2026-12-30
 
 ### Fixes

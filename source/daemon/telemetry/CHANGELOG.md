@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.1 - 2027-01-02
+
+### Other changes
+
+- Require go.vipengele.org/daemon v0.8.1
+
 ## v0.2.0 - 2026-12-30
 
 ### Breaking changes

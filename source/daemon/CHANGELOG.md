@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.1 - 2027-01-02
+
+### Other changes
+
+- **daemon:** dial a fixed unused port for the unreachable daemon (#892) (769e054)
+
 ## v0.8.0 - 2026-12-30
 
 ### Breaking changes

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 - 2027-01-02
+
+### Features
+
+- **github:** list installations and their repositories, update issues, report suspension and expose the installation token (#894) (6d5594a)
+
 ## v0.1.0 - 2026-12-30
 
 ### Features
