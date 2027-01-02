@@ -3,16 +3,19 @@
 // and downloads files.
 //
 // The client comes as two types: ReadClient has no method that writes, and
-// Client has the writes. A request GitHub refuses is returned as a typed error.
+// Client has the writes. A request GitHub refuses is returned as a typed error,
+// and one refused because the App's installation is suspended matches
+// ErrSuspended.
 //
 // Both types read pull requests with their files, reviews, review comments and review threads; issues
 // with their comments, events and links; labels; commit statuses, check runs and workflow runs; an
-// account's permission; the signed-in user; and one file's contents.
+// account's permission; the signed-in user; and one file's contents. With an installation token, and
+// no other credential, both list the repositories of the installation.
 //
-// Only a Client writes. It creates and updates issue comments; submits reviews, comments on a file
-// of a pull request, and replies to and deletes review comments; creates, updates and deletes labels,
-// and adds them to and removes them from issues and pull requests; sets commit statuses; and
-// dispatches workflows. A review and its comments are made together or not at all: one comment GitHub
+// Only a Client writes. It updates issues; creates and updates issue comments; submits reviews,
+// comments on a file of a pull request, and replies to and deletes review comments; creates, updates
+// and deletes labels, and adds them to and removes them from issues and pull requests; sets commit
+// statuses; and dispatches workflows. A review and its comments are made together or not at all: one comment GitHub
 // cannot place fails the whole review.
 //
 // A write is sent again after a rate limit, which GitHub answers without doing the work. After a 5xx
