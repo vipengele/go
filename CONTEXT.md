@@ -715,7 +715,7 @@ _Avoid_: audience, token scope (OAuth2 scopes name permissions, not hosts)
 These name what the `github` project builds: a client for GitHub's API on `httpclient` (ADR-0101).
 
 **API origin**:
-The origin (scheme, host and port) of the GitHub API a client is built for. A GitHub credential goes
+The origin (scheme, host and port) of the GitHub API a client is built for. A GitHub credential the library sends goes
 there and nowhere else, and an API request redirected to any other origin is refused. The web host
 that serves release pages and downloads is not the API origin.
 _Avoid_: API host (the scheme and the port count too), GitHub host
