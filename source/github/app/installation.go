@@ -18,9 +18,10 @@ import (
 	"go.vipengele.org/httpclient"
 )
 
-// ErrNotInstalled matches the error for a repository the App is not installed on. GitHub answers the
-// same for a repository that does not exist. The error wraps the *github.StatusError.
-var ErrNotInstalled = errors.New("github: the App is not installed on the repository")
+// ErrNotInstalled matches the error for a repository the App is not installed on, and for an ID that
+// is not that of an installation of the App. GitHub answers the same for a repository that does not
+// exist. The error wraps the *github.StatusError.
+var ErrNotInstalled = errors.New("github: the App is not installed")
 
 const (
 	// renewalMargin is how long before its expiry the renewal of a token starts. Every attempt of a call
@@ -37,7 +38,8 @@ const (
 
 var _ github.Credential = (*Installation)(nil)
 
-// An Installation is the installation of an App on a repository. It is safe for concurrent use.
+// An Installation is an installation of an App, named by a repository it is on or by its ID. It is safe
+// for concurrent use.
 //
 // It is the github.Credential of the clients on the API URL of its App. They share one token, whose
 // renewal starts with the first request in its last five minutes, or when GitHub rejects it.
@@ -47,7 +49,9 @@ type Installation struct {
 	placeholder
 
 	app *App
-	// lookup is the path that answers with the installation of the repository.
+	// id is the ID the installation is named by, zero when it is named by a repository.
+	id int64
+	// lookup is the path that answers with the installation of the repository, empty beside an id.
 	lookup string
 	narrow narrowing
 	// filter holds the token. A copy of the Installation shares it.
@@ -65,8 +69,8 @@ type narrowing struct {
 type InstallationOption func(*narrowing) error
 
 // WithRepositories narrows the token to the repositories names, each without its owner. No name at
-// all, or an empty one, is a *httpclient.ConfigError from Installation, so that a list computed
-// empty never becomes a token for every repository.
+// all, or an empty one, is a *httpclient.ConfigError from Installation and InstallationByID, so that a
+// list computed empty never becomes a token for every repository.
 func WithRepositories(names ...string) InstallationOption {
 	names = slices.Clone(names)
 
@@ -87,7 +91,8 @@ func WithRepositories(names ...string) InstallationOption {
 
 // WithPermissions narrows the token to permissions, the access by the name of the permission, such
 // as "contents": "read". An empty map, or an empty name or access in it, is a
-// *httpclient.ConfigError from Installation, so that it never becomes a token with every permission.
+// *httpclient.ConfigError from Installation and InstallationByID, so that it never becomes a token with
+// every permission.
 func WithPermissions(permissions map[string]string) InstallationOption {
 	permissions = maps.Clone(permissions)
 
@@ -111,19 +116,30 @@ func WithPermissions(permissions map[string]string) InstallationOption {
 // Installation returns the installation of a on the repository owner/repo. It sends no request.
 // Without an option the token reaches every repository and has every permission of the installation.
 func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Installation, error) {
-	if !isSegment(owner) {
-		return nil, refused("Owner", "is not the name of an account")
+	lookup, err := installationPath(owner, repo)
+	if err != nil {
+		return nil, err
 	}
 
-	if !isSegment(repo) {
-		return nil, refused("Repo", "is not the name of a repository")
+	return a.narrowed(&Installation{app: a, lookup: lookup}, opts)
+}
+
+// InstallationByID returns the installation of a whose ID is id. It sends no request, and an exchange
+// for its token looks nothing up. Without an option the token reaches every repository and has every
+// permission of the installation. An id of 0 or below is a *httpclient.ConfigError.
+//
+// It stays the installation of one account: unlike one named by owner and repo, it does not follow a
+// repository that moves to another account.
+func (a *App) InstallationByID(id int64, opts ...InstallationOption) (*Installation, error) {
+	if id <= 0 {
+		return nil, refused("ID", "is not the ID of an installation")
 	}
 
-	i := &Installation{
-		app:    a,
-		lookup: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation",
-	}
+	return a.narrowed(&Installation{app: a, id: id}, opts)
+}
 
+// narrowed returns i with opts applied and the Filter that holds its token.
+func (a *App) narrowed(i *Installation, opts []InstallationOption) (*Installation, error) {
 	for _, opt := range opts {
 		if err := opt(&i.narrow); err != nil {
 			return nil, err
@@ -156,7 +172,9 @@ func (a *App) Installation(owner, repo string, opts ...InstallationOption) (*Ins
 // exchange has two minutes, is shared by every request waiting and is not ended by the context of any.
 // When it fails, the request fails with ErrNotInstalled or an error of package github, or with a
 // *httpclient.TokenEndpointError when the exchange ran out of time. The error for a repository without
-// the App matches github.ErrNotFound too, so ErrNotInstalled is asked for first.
+// the App, or for an ID that names no installation of it, matches github.ErrNotFound too, so
+// ErrNotInstalled is asked for first. That for a suspended installation matches github.ErrSuspended and
+// github.ErrForbidden, so github.ErrSuspended is asked for first.
 //
 // An exchange that fails in the last five minutes of the token held is not repeated at each request: a
 // rate-limited one not before its RetryAt, any other not for 30 seconds, and neither past the expiry of
@@ -174,6 +192,54 @@ func (i *Installation) Filter(apiURL string) (httpclient.Filter, error) {
 	}
 
 	return i.filter, nil
+}
+
+// Token exchanges for a new installation token, narrowed as i is, and returns it with its expiry, about
+// an hour away. Each call makes an exchange of its own, which costs two requests, or one when i is named
+// by ID. The token is not the one the Filter of i holds, which stays as it is, and nothing renews it.
+//
+// The call ends with ctx, and after two minutes at most, which is a *httpclient.TokenEndpointError. It
+// waits on no rate limit: a *github.RateLimitError returns at once. Its other errors are those Filter
+// names, and no failed exchange keeps the next call from making one.
+func (i *Installation) Token(ctx context.Context) (github.Token, time.Time, error) {
+	bounded, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	stop := i.app.clock.AfterFunc(exchangeTimeout, func() {
+		cancel(fmt.Errorf("the exchange exceeded its timeout of %v: %w", exchangeTimeout, context.DeadlineExceeded))
+	})
+	defer stop()
+
+	token, err := i.exchange(bounded)
+	if err == nil {
+		return github.Token(token.AccessToken), token.Expiry, nil
+	}
+
+	if _, limited := errors.AsType[*github.RateLimitError](err); !limited {
+		// The exchange can report the end of its context as the cause given to it, or as
+		// context.Canceled after the timeout.
+		switch {
+		case ctx.Err() != nil:
+			err = ctx.Err()
+		case bounded.Err() != nil:
+			err = &httpclient.TokenEndpointError{Err: context.Cause(bounded)}
+		}
+	}
+
+	return "", time.Time{}, fmt.Errorf("no installation token: %w", err)
+}
+
+// installationPath returns the path that answers with the installation of the repository owner/repo.
+func installationPath(owner, repo string) (string, error) {
+	if !isSegment(owner) {
+		return "", refused("Owner", "is not the name of an account")
+	}
+
+	if !isSegment(repo) {
+		return "", refused("Repo", "is not the name of a repository")
+	}
+
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/installation", nil
 }
 
 // isSegment reports whether name, once escaped, is one segment of a path. A server or proxy can
@@ -269,11 +335,14 @@ func (s *tokenSource) keep(err error) {
 
 // exchange returns a new installation token. Its errors quote no token.
 func (i *Installation) exchange(ctx context.Context) (httpclient.Token, error) {
-	// A repository moved to another account can have another installation while the old one still
-	// exists, so each exchange asks which it is.
-	id, err := i.lookUpID(ctx)
-	if err != nil {
-		return httpclient.Token{}, err
+	id := i.id
+	if id == 0 {
+		// A repository moved to another account can have another installation while the old one still
+		// exists, so each exchange asks which it is.
+		var err error
+		if id, err = i.lookUpID(ctx); err != nil {
+			return httpclient.Token{}, err
+		}
 	}
 
 	token, err := i.tokenOf(ctx, id)
@@ -318,18 +387,10 @@ func (i *Installation) tokenOf(ctx context.Context, id int64) (httpclient.Token,
 
 // lookUpID asks for the id of the installation.
 func (i *Installation) lookUpID(ctx context.Context) (int64, error) {
-	resp, err := i.app.exchanges.Read(ctx, rest.Request{Method: http.MethodGet, Path: i.lookup})
+	info, err := readInstallation(ctx, i.app.exchanges, i.lookup)
 	if err != nil {
-		return 0, notInstalled(err)
+		return 0, err
 	}
 
-	var answer struct {
-		ID int64 `json:"id"`
-	}
-
-	if json.Unmarshal(resp.Body, &answer) != nil || answer.ID <= 0 {
-		return 0, fmt.Errorf("github: GET %s: the answer holds no installation id", i.lookup)
-	}
-
-	return answer.ID, nil
+	return info.ID, nil
 }

@@ -57,14 +57,17 @@ golangci-lint run
   each attempt asks for the secret, so an App's JWT is signed after a rate-limit wait, not before.
 - The client that exchanges for an installation token never waits on a rate limit and never carries the
   Installation's Filter, which would wait on itself.
-- The exchange runs on the context values of the request that started it, except the
+- The exchange a request starts runs on the context values of that request, except the
   `httpclient.Attributes`: `httpclient.OAuth2` gives the exchange a set of its own, which its two
   requests share.
+- `Installation.Token` starts an exchange too, outside `httpclient.OAuth2`: one per call, on the caller's
+  context, ended after two minutes at most. It waits on no rate limit. Its token is not the one the Filter
+  holds and nothing renews it, and its error is not kept.
 - A request in the last five minutes of the token held is sent with it at once, and the exchange runs
   beside it and can outlive it. A request waits, up to the two minutes an exchange has, only when no
   token is held or the one held has expired or met a 401. A test that sends in those minutes runs in a
   `synctest` bubble on `inMemory` and calls `synctest.Wait` before it counts exchanges.
-- `app`'s token source keeps the error of an exchange that fails in those five minutes, until the rate
+- `app`'s token source keeps the error of an exchange of its own that fails in those five minutes, until the rate
   limit ends or for 30 seconds, never past the token's expiry: `httpclient.OAuth2` keeps none, and would
   exchange again beside every call, with no caller seeing the error. A 401 in that time starts no
   exchange and fails the call with the kept error. No other error is kept.

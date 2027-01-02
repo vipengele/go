@@ -12,6 +12,9 @@ var (
 	ErrNotFound = rest.ErrNotFound
 	// ErrForbidden matches a *StatusError of status 403 that is not a rate limit.
 	ErrForbidden = rest.ErrForbidden
+	// ErrSuspended matches a *StatusError of status 403 that says the installation of a GitHub App is
+	// suspended. The error matches ErrForbidden too, so ErrSuspended is tested first.
+	ErrSuspended = rest.ErrSuspended
 )
 
 // A StatusError is an answer of GitHub with a status of 300 or above, or the 200 to a GraphQL query
