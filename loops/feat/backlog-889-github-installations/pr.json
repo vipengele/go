@@ -1,17 +1,232 @@
 {
   "branch": "feat/backlog-889-github-installations",
   "created": "2027-01-02T05:32:05Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/app/installation.go:204-216",
+        "source/github/app/installation.go:149-150",
+        "source/github/app/app.go:36-44",
+        "source/github/app/example_test.go:123-131"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "failure_scenario": "An application holding an *app.Installation calls Installation.Token (source/github/app/installation.go:204), converts the github.Token to a string and passes it to another program such as git, the use shown in source/github/app/example_test.go. The token, valid for about an hour and by default covering every repository and permission of the installation, can then reach a host other than the API origin. At the base no exported API returned an installation token, so the origin-bound Filter prevented this. No non-test caller of Token exists in the tree; the trigger is the documented public use.",
+        "fingerprint": "cd03d16a3d1d",
+        "issue": "**AMBER \u2014 security:threat-model**\n\nThe change loosens a credential rule of the threat model in the same diff that adds the code needing it. At the base the rule is unconditional: \"A token or JWT reaches the API origin alone\". It now covers only tokens \"the library sends\", and Installation.Token hands the raw token to the caller, whose use of it is declared out of the library's responsibility. Under review-notes/threat-model.md such an edit is for the owner to confirm. It is AMBER because the caller must already hold an App built from the private key, which can mint the same token, so it gains no access it did not have. The question for the owner is whether the origin guarantee should be given up at this API.\n\n**Fails when:** An application holding an *app.Installation calls Installation.Token (source/github/app/installation.go:204), converts the github.Token to a string and passes it to another program such as git, the use shown in source/github/app/example_test.go. The token, valid for about an hour and by default covering every repository and permission of the installation, can then reach a host other than the API origin. At the base no exported API returned an installation token, so the origin-bound Filter prevented this. No non-test caller of Token exists in the tree; the trigger is the documented public use.\n\nHave the owner confirm the loosened rule explicitly. If it is accepted, keep the wording and state the condition it rests on: only a holder of the App's key can obtain such a token.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 cd03d16a3d1d -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+        "roots": [
+          5120870900
+        ],
+        "severity": "AMBER",
+        "start_line": 149
+      },
+      "fingerprint": "cd03d16a3d1d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 149,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Nobody loses anything: the only callers of Installation.Token in source/ are the package's example and tests, and a token reaches another host only when the application sends it there on purpose.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Returning the credential to the application that holds the App's key is the purpose of Token; what the library sends stays bound to the API origin.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/app/example_test.go:115-131",
+        "source/github/credential.go:39-45",
+        "source/github/app/installation.go:149-150",
+        "source/github/app/installation.go:116-118"
+      ],
+      "finding": {
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An application calls `installation.Token(ctx)` (source/github/app/installation.go:204; the only non-test-suite use found is the example at source/github/app/example_test.go:124) on an Installation built without options. It gets a token valid for about an hour, with every repository and permission of the installation. It converts the token to a string and passes it to git or another program, for example in a remote URL or process argument. That program sends or exposes it outside the API origin. Under the base document this broke a stated rule; under the edited one it is allowed, and neither the origin check in bearer.go nor the OAuth2 origin binding applies.",
+        "fingerprint": "af1e991bb310",
+        "issue": "**AMBER \u2014 security:threat-model-loosened**\n\nThe change loosens a credential rule in the threat model to fit its new API, which review-notes/threat-model.md asks the owner to confirm. The base rule says \"A token or JWT reaches the API origin alone\", and the redirect row says an App's JWT and an installation token \"are sent to the API origin alone\". The edit limits both to what \"the library sends\" and makes the caller answerable for a token from the new `Installation.Token`. An installation token can now leave the origin-bound Filter as a plain convertible string, and the library no longer guarantees where it goes. The only party who can cause this is the importing application, which already holds the App's private key and could mint the same token, so nobody gains access. The question for the owner is whether the guarantee should be given up here.\n\n**Fails when:** An application calls `installation.Token(ctx)` (source/github/app/installation.go:204; the only non-test-suite use found is the example at source/github/app/example_test.go:124) on an Installation built without options. It gets a token valid for about an hour, with every repository and permission of the installation. It converts the token to a string and passes it to git or another program, for example in a remote URL or process argument. That program sends or exposes it outside the API origin. Under the base document this broke a stated rule; under the edited one it is allowed, and neither the origin check in bearer.go nor the OAuth2 origin binding applies.\n\nHave the owner explicitly confirm the loosened rule. If it is accepted, state the conditions beside it: narrow a handed-out token with WithRepositories and WithPermissions, and never put it in a URL, a process argument or a log. Repeat that in the doc comment of Installation.Token.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 af1e991bb310 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+        "roots": [
+          5120870904
+        ],
+        "severity": "AMBER",
+        "start_line": 149
+      },
+      "fingerprint": "af1e991bb310",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 149,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Nothing triggers the exposure in the code as it ships: no caller in source/ converts the token for a URL, a process argument or a log, and no documentation recommends it.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Exposing the token takes a deliberate conversion of a github.Token, which formats as a placeholder, and then putting it somewhere it leaks.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/github/internal/rest/errors.go:83-86",
+        "source/github/internal/rest/errors.go:69-76",
+        "source/github/internal/rest/errors.go:23-28"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "GitHub, or an Enterprise Server of another version, answers the POST for an access token of a suspended installation with a 403 whose message differs by a full stop, or whose body also holds an errors entry, so that Message becomes \"This installation has been suspended: ...\" (errors.go:243-248). errors.Is(err, github.ErrSuspended) is then false while ErrForbidden is true. A caller following the documentation of Installation.Filter, asking for ErrSuspended first, handles the suspended installation as a missing permission.",
+        "fingerprint": "18dc27a34754",
+        "issue": "**AMBER \u2014 correctness**\n\nErrSuspended is recognised only by exact equality with two hard-coded English sentences, one ending in a full stop and the other not. Message is also not GitHub's raw message: newStatusError appends the text of the errors array to it. Any difference in wording, punctuation or details makes a suspended installation look like an ordinary ErrForbidden, with no sign that recognition failed. I could not confirm the sentences against GitHub, and the tests only feed the same literals back.\n\n**Fails when:** GitHub, or an Enterprise Server of another version, answers the POST for an access token of a suspended installation with a 403 whose message differs by a full stop, or whose body also holds an errors entry, so that Message becomes \"This installation has been suspended: ...\" (errors.go:243-248). errors.Is(err, github.ErrSuspended) is then false while ErrForbidden is true. A caller following the documentation of Installation.Filter, asking for ErrSuspended first, handles the suspended installation as a missing permission.\n\nMatch more tolerantly, as rateLimit does for \"secondary rate limit\": a case-insensitive check that the message names an installation and says it is suspended. Otherwise record where the two sentences were observed.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 18dc27a34754 -->\n",
+        "origin": "introduced",
+        "path": "source/github/internal/rest/errors.go",
+        "reviewed_head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+        "roots": [
+          5120870909
+        ],
+        "severity": "AMBER",
+        "start_line": 86
+      },
+      "fingerprint": "18dc27a34754",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 86,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No code, test, fixture or document in the repository shows another wording or an errors entry beside a suspension message.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/github/internal/rest/errors.go",
+      "reachable_by": null,
+      "reason": "A different wording would still match ErrForbidden and quote GitHub's message.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "93833df92a1fe7c58d1fcd3f9593b43bca395804",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "Someone changes App.Installations (source/github/app/installations.go:41) to send through a.exchanges, whose ceiling is 0 (source/github/app/app.go:60). A 429 with a short Retry-After on any page then fails the whole listing at once instead of being waited out. Every test still passes: this one calls only RepositoryInstallation, and TestInstallationsReadsEveryPage and TestAnInstallationWithoutAnIDIsAnError never answer with a rate limit.",
+        "fingerprint": "cda257b1f560",
+        "issue": "**AMBER \u2014 correctness:test-coverage**\n\nThe test name claims that the reads of installations wait out a rate limit under the caller's ceiling, but only RepositoryInstallation is exercised. App.Installations, the paged read and the one most likely to meet a rate limit, has no test that distinguishes the waiting client a.rest from the never-waiting a.exchanges, so a regression there would go unnoticed.\n\n**Fails when:** Someone changes App.Installations (source/github/app/installations.go:41) to send through a.exchanges, whose ceiling is 0 (source/github/app/app.go:60). A 429 with a short Retry-After on any page then fails the whole listing at once instead of being waited out. Every test still passes: this one calls only RepositoryInstallation, and TestInstallationsReadsEveryPage and TestAnInstallationWithoutAnIDIsAnError never answer with a rate limit.\n\nServe listLine with the same once-limited handler and call Installations in this test too.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 cda257b1f560 -->\n",
+        "origin": "introduced",
+        "path": "source/github/app/installations_test.go",
+        "reviewed_head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+        "roots": [
+          5120870906
+        ],
+        "severity": "AMBER",
+        "start_line": 104
+      },
+      "fingerprint": "cda257b1f560",
+      "fix_files": [
+        "source/github/app/installations_test.go"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 104,
+      "loses": "A listing that stops waiting out a rate limit would go unnoticed.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/github/app/installations_test.go",
+      "reachable_by": "source/github/app/installations_test.go:104",
+      "reason": "The test named the reads of installations but exercised only one of them.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTheReadsOfInstallationsWaitUnderTheCallersCeiling",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
-    "pass": 1,
-    "review_base": null,
-    "started": "2027-01-02T05:32:05Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "407e3dd153771f212e282773c088e4f2e4f47b2d",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "93833df92a1fe7c58d1fcd3f9593b43bca395804"
+      ],
+      "fingerprints": [
+        "18dc27a34754",
+        "af1e991bb310",
+        "cd03d16a3d1d",
+        "cda257b1f560"
+      ],
+      "head_after": "93833df92a1fe7c58d1fcd3f9593b43bca395804",
+      "head_before": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+      "pass": 1,
+      "recorded": "2027-01-02T05:34:03Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
