@@ -44,8 +44,8 @@ func TestInstallationsReadsEveryPage(t *testing.T) {
 	claimsOf(t, &key.PublicKey, s.requests[0].jwt)
 }
 
-func TestAnInstallationWithoutAnIDIsAnError(t *testing.T) {
-	for _, body := range []string{`null`, `{}`, `{"id":0}`} {
+func TestAnInstallationWithoutAReadableIDIsAnError(t *testing.T) {
+	for _, body := range []string{`null`, `{}`, `{"id":0}`, `{"id":"x"}`} {
 		s := newAPI(t, map[string]http.HandlerFunc{
 			listLine:   answer(200, `[{"id":7},`+body+`]`),
 			lookupLine: answer(200, body),
@@ -97,6 +97,14 @@ func TestRepositoryInstallationRefusesWhatIsNoName(t *testing.T) {
 	for _, names := range [][2]string{{"", "r"}, {"o", ".."}, {"o/x", "r"}} {
 		if _, err := a.RepositoryInstallation(t.Context(), names[0], names[1]); !isA[*httpclient.ConfigError](err) {
 			t.Errorf("%q: err = %v, want a *httpclient.ConfigError", names, err)
+		}
+	}
+}
+
+func TestInstallationPathOfWhatIsNoNameIsEmpty(t *testing.T) {
+	for _, names := range [][2]string{{"..", "r"}, {"o", ".."}} {
+		if path, err := installationPath(names[0], names[1]); path != "" || err == nil {
+			t.Errorf("installationPath(%q, %q) = %q, %v, want an error and no path", names[0], names[1], path, err)
 		}
 	}
 }
