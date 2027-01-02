@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "1c7b03425a59",
+      "head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+      "pass": 2,
+      "step": "pass",
+      "time": "2027-01-02T05:38:29Z"
+    }
+  ],
   "branch": "feat/backlog-889-github-installations",
   "created": "2027-01-02T05:32:05Z",
   "entries": [
