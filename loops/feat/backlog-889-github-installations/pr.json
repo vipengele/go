@@ -22,9 +22,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "Only a holder of the App's key can obtain an Installation; the library's own sending stays bound to the API origin; no caller leaks the token.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/app/installation.go:204-216",
@@ -124,9 +125,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "No other wording is shown to reach the code; an unmatched one still matches ErrForbidden and quotes the message.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/errors.go:83-86",
@@ -318,13 +320,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
-    "pass": 2,
-    "review_base": null,
-    "started": "2027-01-02T05:38:43Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "407e3dd153771f212e282773c088e4f2e4f47b2d",
   "phase": "pr",
   "steps": [
@@ -357,6 +353,20 @@
       "pass": 2,
       "recorded": "2027-01-02T05:38:34Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "18dc27a34754",
+        "cd03d16a3d1d"
+      ],
+      "head_after": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+      "head_before": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+      "pass": 2,
+      "recorded": "2027-01-02T05:39:18Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
