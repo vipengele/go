@@ -100,7 +100,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET: gt_linux_amd64.tar.gz
-          GT_MAJOR: "v5"
+          GT_MAJOR: "v6"
         run: |
           set -euo pipefail
           tag="$(gh release list --repo pedromvgomes/gt --limit 1000 \

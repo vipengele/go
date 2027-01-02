@@ -15,7 +15,7 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 5.2.0
+gt_version: 6.0.0
 dependabot:
   - ecosystem: github-actions
     directory: /
@@ -94,6 +94,18 @@ dependabot_auto_merge:
 gt_bot_app:
   client_id: Iv23liDpSHJ19WScANhT
   id: 4937364
+lydite:
+  exemptions:
+    - name: product-code
+      reason: Library code, examples and their docs, covered by CI, lydite's gates and the posted panel review.
+      paths:
+        - source/**
+        - docs/adr/**
+        - docs/guide/**
+        - docs/ARCHITECTURE.md
+        - .agentic-toolkit/**
+        - README.md
+        - CONTEXT.md
 pipeline:
   ci:
     stages:
