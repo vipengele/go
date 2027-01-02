@@ -77,6 +77,10 @@ func TestAWriteIsSentAgainOnlyAfterARateLimit(t *testing.T) {
 			_, err := c.ReplyToReviewComment(ctx, "o", "r", 3, 5, "yes")
 			return err
 		}},
+		"UpdateIssue": {http.StatusOK, `{}`, func(ctx context.Context, c *Client) error {
+			_, err := c.UpdateIssue(ctx, "o", "r", 3, IssueUpdate{})
+			return err
+		}},
 		"UpdateIssueComment": {http.StatusOK, issueCommentAnswer, func(ctx context.Context, c *Client) error {
 			_, err := c.UpdateIssueComment(ctx, "o", "r", 7, "edited")
 			return err
