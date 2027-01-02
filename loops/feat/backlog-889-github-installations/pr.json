@@ -1,0 +1,17 @@
+{
+  "branch": "feat/backlog-889-github-installations",
+  "created": "2027-01-02T05:32:05Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "cab4ac4df550fc31515bf1707dc691343f276c7a",
+    "pass": 1,
+    "review_base": null,
+    "started": "2027-01-02T05:32:05Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
