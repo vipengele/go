@@ -75,7 +75,7 @@
       "category": "security:threat-model-loosened",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/github/app/example_test.go:115-131",
@@ -217,16 +217,108 @@
       "severity": "AMBER",
       "test": "TestTheReadsOfInstallationsWaitUnderTheCallersCeiling",
       "tracked": null
+    },
+    {
+      "acceptance": {
+        "head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+        "time": "2027-01-02T05:38:29Z"
+      },
+      "accepted_by": "Accept both (Recommended)",
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:threat-model",
+        "failure_scenario": "An application calls `installation.Token(ctx)` (public API, source/github/app/installation.go:204; documented use in ExampleInstallation_Token, for a program such as git). It converts the result to a string and passes it to a subprocess or to a request to a host other than the API origin. A live token, valid for about an hour and carrying every permission of the installation unless options narrow it, then leaves the API origin with no Filter or redirect check bound to it. The base rule said this does not happen. I found no production caller in the tree, only the example and tests.",
+        "fingerprint": "1c7b03425a59",
+        "issue": "**AMBER \u2014 security:threat-model**\n\nThe change loosens a credential rule in the threat model so that its own new API fits. At the base, line 145 says \"A token or JWT reaches the API origin alone, through the Filter of `github/internal/rest/bearer.go`\", and an installation token is held only inside `httpclient.OAuth2`, bound to that origin. The edit limits the rule to tokens \"the library sends\" (the redirect row at line 60 gets the same change) and lets `Installation.Token` give the raw token to the caller, with its destination \"the caller's to answer for\". review-notes/threat-model.md makes such a loosening a finding for the owner to confirm. The only party that can cause it is the importing application. It is trusted and already holds the App's private key (it passes it to app.New, source/github/app/app.go:36), so it can already mint the same token and gains no access. The open question is whether the library should give up the origin-binding guarantee for installation tokens.\n\n**Fails when:** An application calls `installation.Token(ctx)` (public API, source/github/app/installation.go:204; documented use in ExampleInstallation_Token, for a program such as git). It converts the result to a string and passes it to a subprocess or to a request to a host other than the API origin. A live token, valid for about an hour and carrying every permission of the installation unless options narrow it, then leaves the API origin with no Filter or redirect check bound to it. The base rule said this does not happen. I found no production caller in the tree, only the example and tests.\n\nHave the repository owner explicitly confirm the loosened rule: installation tokens may leave the library, and the origin guarantee covers only what the library itself sends. No extra guard in the code is needed.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 1c7b03425a59 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+        "roots": [
+          5120885826
+        ],
+        "severity": "AMBER",
+        "start_line": 149
+      },
+      "fingerprint": "1c7b03425a59",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 149,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Installation.Token and the narrowed threat-model wording stay: the caller already holds the App's private key.",
+      "risk": "An application passes an installation token from Installation.Token to another program or host; it is valid about an hour and, without narrowing options, reaches every repository and permission of the installation.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": {
+        "head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+        "time": "2027-01-02T05:38:31Z"
+      },
+      "accepted_by": "Accept both (Recommended)",
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An application calls `Installation.Token` (source/github/app/installation.go:204), the documented use in ExampleInstallation_Token being to give the token to a program such as git. With no InstallationOption, the token covers every repository and permission of the installation for about an hour. Once it is converted to a string for that program, neither the same-origin check in source/github/internal/rest/bearer.go:26 nor the redirect refusal applies. A remote or redirect on another host can then receive it, which the base rule ruled out. I found no non-test caller in the tree; the trigger is the public API's documented use.",
+        "fingerprint": "af1e991bb310",
+        "issue": "**AMBER \u2014 security:threat-model-loosened**\n\nThe change edits the threat model to fit its own new API, which loosens a credential rule. At the base, `A token or JWT reaches the API origin alone` and an installation token is `sent to the API origin alone`, without exception. The edit narrows both to credentials `the library sends`, and adds that where a token from `Installation.Token` goes is the caller's to answer for. The review note requires the owner to confirm this. The caller is the trusted importing application, which already holds the App's private key and can mint the same token itself. Nobody gains access, so this is AMBER: the access already held is the App key. The open question is whether the owner accepts that installation tokens, one of the protected assets, can now leave the origin-bound Filter.\n\n**Fails when:** An application calls `Installation.Token` (source/github/app/installation.go:204), the documented use in ExampleInstallation_Token being to give the token to a program such as git. With no InstallationOption, the token covers every repository and permission of the installation for about an hour. Once it is converted to a string for that program, neither the same-origin check in source/github/internal/rest/bearer.go:26 nor the redirect refusal applies. A remote or redirect on another host can then receive it, which the base rule ruled out. I found no non-test caller in the tree; the trigger is the public API's documented use.\n\nHave the repository owner explicitly confirm the loosened rule. If it is accepted, no guard is needed in the code.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 af1e991bb310 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+        "roots": [
+          5120885828
+        ],
+        "severity": "AMBER",
+        "start_line": 149
+      },
+      "fingerprint": "af1e991bb310",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 149,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Installation.Token and the narrowed threat-model wording stay: the caller already holds the App's private key.",
+      "risk": "An application passes an installation token from Installation.Token to another program or host; it is valid about an hour and, without narrowing options, reaches every repository and permission of the installation.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
-    "pass": 2,
-    "review_base": "cab4ac4df550fc31515bf1707dc691343f276c7a",
-    "started": "2027-01-02T05:34:26Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "407e3dd153771f212e282773c088e4f2e4f47b2d",
   "phase": "pr",
   "steps": [
@@ -244,6 +336,20 @@
       "head_before": "cab4ac4df550fc31515bf1707dc691343f276c7a",
       "pass": 1,
       "recorded": "2027-01-02T05:34:03Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1c7b03425a59",
+        "af1e991bb310"
+      ],
+      "head_after": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+      "head_before": "da97ee235e4851b3dae3f1193e891ded9c9e4337",
+      "pass": 2,
+      "recorded": "2027-01-02T05:38:34Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
