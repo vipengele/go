@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.3 - 2027-01-02
+
+### Other changes
+
+- **deps:** bump github.com/jackc/pgx/v5 from 5.13.0 to 5.14.0 in /source/postgres/telemetry (#893) (8d554f0)
+- Require go.vipengele.org/postgres v0.2.3
+
 ## v0.1.2 - 2026-12-30
 
 ### Other changes

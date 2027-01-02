@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.vipengele.org/postgres v0.2.2
+	go.vipengele.org/postgres v0.2.3
 	go.vipengele.org/telemetry/core v0.2.1
 )
 
