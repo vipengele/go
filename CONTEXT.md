@@ -1216,3 +1216,23 @@ _Avoid_: attempt (a **Task**'s run in **Jobs**), run (the whole eval), iteration
 **Verdict**:
 A **Classifier**'s answer to one assertion of a **Trial**: the label, its confidence, its reason.
 _Avoid_: grade, score (a score is a number an assertion records)
+
+## MCP server vocabulary
+
+Terms of the server of the Model Context Protocol in `mcp`. They are unrelated to the **Tool** of a
+conversation and the **Task** of a **Job**, so each is said with "MCP" in front.
+
+**MCP tool**:
+A named capability an MCP client may call on a server: a description, an input schema the application
+writes, and the handler that answers it. A **Tool** is what a **Model** uses in a conversation this
+platform holds.
+_Avoid_: tool alone, command
+
+**MCP task**:
+The answer to an MCP tool call whose result comes later: an identifier the client asks about until the
+task has completed, failed or been cancelled. The application keeps it and decides its outcome.
+_Avoid_: task alone (a **Task** is a step of a **Job**), job
+
+**Task store**:
+Where an application keeps its **MCP task**s, and the only place the server learns what became of one.
+_Avoid_: queue, task registry
