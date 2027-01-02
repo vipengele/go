@@ -193,10 +193,6 @@ func failingDaemons(t *testing.T) map[string]struct {
 	want string
 } {
 	t.Helper()
-	closed := httptest.NewServer(http.NotFoundHandler())
-	refused := closed.URL
-	closed.Close()
-
 	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
@@ -210,7 +206,9 @@ func failingDaemons(t *testing.T) map[string]struct {
 		want string
 	}{
 		"connection refused": {
-			cmd:  func(f health.UpdateReporter) *spec.Command { return daemoncmd.NewUpdateStatus(at(refused), f) },
+			cmd: func(f health.UpdateReporter) *spec.Command {
+				return daemoncmd.NewUpdateStatus(at("http://127.0.0.1:1"), f)
+			},
 			want: "reach the daemon",
 		},
 		"timeout": {
@@ -429,12 +427,9 @@ func TestUpdateStatusTextShowsEverySetField(t *testing.T) {
 }
 
 func TestUpdateStatusJSONKeys(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	base := closed.URL
-	closed.Close()
 	fallback := &store{status: fullUpdate(health.UpdateRolledBack)}
 
-	stdout, _, _ := run(t, daemoncmd.NewUpdateStatus(at(base), fallback.report), true)
+	stdout, _, _ := run(t, daemoncmd.NewUpdateStatus(at("http://127.0.0.1:1"), fallback.report), true)
 	got := decodeReport(t, stdout)
 	if _, ok := got["daemon_error"]; !ok {
 		t.Fatalf("report has no daemon_error, so the keys below would not pin it:\n%s", stdout)
