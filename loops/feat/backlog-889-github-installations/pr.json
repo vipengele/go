@@ -322,9 +322,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "Same risk as the accepted 1c7b03425a59.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/THREAT_MODEL.md:145-149",
@@ -374,9 +375,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-loosened",
+      "check_reason": "The accepted finding reported again.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/THREAT_MODEL.md:145-149",
@@ -427,9 +429,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "No other wording is shown to reach the code; an unmatched one still matches ErrForbidden.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/github/internal/rest/errors.go:23-28",
@@ -476,13 +479,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "4105d393a6f6b728042f10f921b98572f3b75e66",
-    "pass": 3,
-    "review_base": null,
-    "started": "2027-01-02T05:50:14Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "407e3dd153771f212e282773c088e4f2e4f47b2d",
   "phase": "pr",
   "steps": [
@@ -544,6 +541,21 @@
       "pass": 3,
       "recorded": "2027-01-02T05:50:04Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "18dc27a34754",
+        "af1e991bb310",
+        "cd03d16a3d1d"
+      ],
+      "head_after": "4105d393a6f6b728042f10f921b98572f3b75e66",
+      "head_before": "4105d393a6f6b728042f10f921b98572f3b75e66",
+      "pass": 3,
+      "recorded": "2027-01-02T05:50:59Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
