@@ -403,11 +403,7 @@ func assertOrdinary(t *testing.T, err error, stdout string) {
 }
 
 func TestStatusUnreachableIsAnOrdinaryError(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	base := srv.URL
-	srv.Close()
-
-	stdout, _, err := run(t, daemoncmd.NewStatus(at(base)), false)
+	stdout, _, err := run(t, daemoncmd.NewStatus(at("http://127.0.0.1:1")), false)
 	assertOrdinary(t, err, stdout)
 }
 
